@@ -276,6 +276,21 @@ async function gerarCodigo(numero) {
   return { codigo };
 }
 
+// Envia uma mensagem pelo WhatsApp conectado (responder pelo CRM).
+// Quem chama é a tela Conversas, com o token de um membro ativo da equipe.
+async function enviarMensagem(numero, texto) {
+  if (estado.conexao !== "conectado" || !sock) {
+    const erro = new Error("WhatsApp não está conectado neste servidor.");
+    erro.status = 409; throw erro;
+  }
+  const jid = numero + "@s.whatsapp.net";
+  const sent = await sock.sendMessage(jid, { text: texto });
+  if (sent?.key?.id) enviados.add(sent.key.id);
+  // Humano assumiu a conversa: o atendimento automático silencia por 12h.
+  pausas[jid] = Date.now() + 12 * 3600 * 1000;
+  return { enviado: true, numero };
+}
+
 async function desconectar() {
   try { await sock?.logout(); } catch (_) { try { sock?.end(); } catch (_) {} }
   sock = null; iniciando = null;
@@ -324,6 +339,15 @@ const servidor = http.createServer(async (req, res) => {
       const numero = normalizarNumero(corpo.numero);
       if (!numero) return responderJson(req, res, 400, { erro: "Confira o número: use DDD + número, por exemplo 62 99999-9999." });
       const r = await gerarCodigo(numero);
+      return responderJson(req, res, 200, { ...r, ...statusPublico() });
+    }
+    if (url.pathname === "/whatsapp/enviar" && req.method === "POST") {
+      const corpo = await lerCorpo(req);
+      const numero = normalizarNumero(corpo.numero);
+      const texto = String(corpo.texto || "").trim();
+      if (!numero) return responderJson(req, res, 400, { erro: "Confira o número do lead: use DDD + número." });
+      if (!texto || texto.length > 4000) return responderJson(req, res, 400, { erro: "Escreva a mensagem (até 4000 caracteres)." });
+      const r = await enviarMensagem(numero, texto);
       return responderJson(req, res, 200, { ...r, ...statusPublico() });
     }
     if (url.pathname === "/whatsapp/desconectar" && req.method === "POST") {

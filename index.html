@@ -43,9 +43,16 @@
   header .espaco{flex:1}
   header .usuario{font-size:13px;color:#dff3e4;text-align:right}
   #sync-status{font-size:12px;color:var(--verde-claro)}
-  nav{display:flex;gap:8px;padding:12px 16px 0;flex-wrap:wrap}
-  nav button{background:#e7f2ea;color:var(--verde-escuro)}
+  nav{display:flex;gap:8px;padding:12px 16px;flex-wrap:nowrap;overflow-x:auto;
+    position:sticky;top:0;z-index:20;background:var(--fundo);scrollbar-width:none}
+  nav::-webkit-scrollbar{display:none}
+  nav button{background:#e7f2ea;color:var(--verde-escuro);flex:0 0 auto;
+    padding:12px 18px;font-size:15px;border-radius:99px}
   nav button.ativo{background:var(--verde);color:#fff}
+  nav button.destaque{outline:2px solid var(--verde)}
+  .badge{display:inline-block;min-width:22px;padding:1px 7px;margin-left:6px;border-radius:99px;
+    background:var(--verde-escuro);color:#fff;font-size:12px;font-weight:800}
+  nav button.ativo .badge{background:#fff;color:var(--verde-escuro)}
   main{padding:16px}
   .stats{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px}
   .stat{background:var(--cartao);border:1px solid var(--borda);border-radius:12px;padding:12px 16px;min-width:120px}
@@ -99,6 +106,42 @@
   .check input{width:auto;margin:0}
   #tela-aguardando{max-width:560px;margin:48px auto;background:#fff;border:1px solid var(--borda);
     border-radius:16px;padding:26px;text-align:center}
+  /* Conversas */
+  .conversas-titulo{margin:0 0 4px;color:var(--verde-escuro);font-size:24px}
+  .conversas-sub{color:var(--muted);font-size:14px;margin:0 0 12px}
+  .aviso-conversas{background:#fdf3e0;border:1px solid #ecd9a8;color:#6b5310;
+    border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.5;margin-bottom:14px}
+  .aviso-conversas.ok{background:#e7f6ec;border-color:var(--borda);color:var(--verde-escuro)}
+  .conversas-layout{display:grid;grid-template-columns:340px 1fr;gap:14px;align-items:start}
+  .conversa-item.selecionada{background:#e7f6ec}
+  .avatar{width:44px;height:44px;border-radius:50%;background:var(--verde);color:#fff;
+    display:flex;align-items:center;justify-content:center;font-weight:800;flex:0 0 auto}
+  .conversa-aberta{background:var(--cartao);border:1px solid var(--borda);border-radius:14px;
+    overflow:hidden;display:flex;flex-direction:column;min-height:420px}
+  .conversa-cabecalho{display:flex;gap:10px;align-items:center;padding:12px 14px;
+    border-bottom:1px solid var(--borda);background:#f6fbf7}
+  .conversa-cabecalho b{display:block}
+  .conversa-cabecalho small{color:var(--muted)}
+  .conversa-mensagens{flex:1;padding:14px;overflow-y:auto;max-height:52vh;background:#fbfdfb}
+  .bolha{max-width:82%;padding:9px 12px;border-radius:14px;margin:8px 0;font-size:15px;
+    line-height:1.45;white-space:pre-wrap;word-break:break-word}
+  .bolha.entrada{background:#eef3ef;border-bottom-left-radius:4px;margin-right:auto}
+  .bolha.saida{background:#d9f2df;border-bottom-right-radius:4px;margin-left:auto}
+  .bolha small{display:block;color:var(--muted);font-size:11px;margin-top:4px}
+  .responder{border-top:1px solid var(--borda);padding:12px;background:#fff}
+  .responder textarea{margin:0 0 8px;font-size:16px}
+  .responder .acoes{margin-top:0}
+  .responder-status{font-size:13px;color:var(--muted);margin-top:8px;min-height:18px}
+  #btn-voltar-conversas{display:none}
+  @media (max-width:760px){
+    main{padding:12px}
+    .conversas-layout{grid-template-columns:1fr}
+    .conversa-aberta{display:none;min-height:60vh}
+    .conversas-layout.com-conversa .conversa-lista-pane{display:none}
+    .conversas-layout.com-conversa .conversa-aberta{display:flex}
+    #btn-voltar-conversas{display:inline-block}
+    .conversa-mensagens{max-height:none}
+  }
   @media (max-width:640px){ .grade2{grid-template-columns:1fr} .col{min-width:82vw;max-width:82vw} }
 </style>
 </head>
@@ -148,8 +191,8 @@
   </header>
 
   <nav id="nav">
+    <button data-tela="caixa" class="destaque">💬 Conversas<span class="badge oculto" id="badge-conversas"></span></button>
     <button data-tela="funil" class="ativo">Funil</button>
-    <button data-tela="caixa">Caixa de entrada</button>
     <button data-tela="tarefas">Tarefas</button>
     <button data-tela="cursos">Cursos</button>
     <button data-tela="modelos">Modelos</button>
@@ -170,6 +213,9 @@
     </section>
 
     <section id="tela-caixa" class="oculto">
+      <h2 class="conversas-titulo">💬 Conversas</h2>
+      <p class="conversas-sub">Toque numa conversa para abrir e responder por aqui.</p>
+      <div id="conversas-aviso" class="aviso-conversas"></div>
       <div class="barra">
         <select id="filtro-canal" style="max-width:220px;margin:0">
           <option value="">Todos os canais</option>
@@ -179,7 +225,10 @@
           <option>Outro</option>
         </select>
       </div>
-      <div id="caixa-lista"></div>
+      <div class="conversas-layout" id="conversas-layout">
+        <div class="conversa-lista-pane" id="caixa-lista"></div>
+        <div class="conversa-aberta" id="conversa-aberta"></div>
+      </div>
     </section>
 
     <section id="tela-tarefas" class="oculto">

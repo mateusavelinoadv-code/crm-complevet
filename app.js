@@ -8,6 +8,10 @@ const supabase = new Core.SupabaseClient({
 
 let S = Core.estadoInicial();
 let usuarioAtual = null;
+let conversaSelecionadaId = null;
+let rascunhoResposta = "";
+let statusResposta = "";
+let enviandoResposta = false;
 let syncTimer = null;
 let sincronizando = false;
 let syncPendente = false;
@@ -192,24 +196,140 @@ function renderFunil() {
 }
 $("busca").addEventListener("input", renderFunil);
 
+function avisoConversas() {
+  const wa = (window.CANAIS_CONFIG || {}).whatsapp || {};
+  const el = $("conversas-aviso");
+  if (endpointWhatsApp()) {
+    el.className = "aviso-conversas ok";
+    el.textContent = "Servidor do WhatsApp ligado: as conversas entram aqui e você responde por esta tela.";
+  } else {
+    el.className = "aviso-conversas";
+    el.innerHTML = "<b>WhatsApp conectado" + (wa.numero ? " no " + esc(wa.numero) : "") +
+      ", mas as conversas ainda não entram sozinhas aqui.</b> " +
+      "Responder pelo CRM só libera depois que o servidor for hospedado (Render, adiado). " +
+      "Por enquanto esta tela mostra só as conversas registradas no CRM — nenhuma conversa foi inventada. " +
+      "Você pode abrir uma conversa e usar “Só registrar no CRM” para anotar o que foi falado (isso não envia mensagem).";
+  }
+}
+
 function renderCaixa() {
+  avisoConversas();
   const canal = $("filtro-canal").value;
   const leads = Core.caixaDeEntrada(S)
     .filter(l => !canal || l.origem === canal);
+  const comConversa = S.leads.filter(l => Core.mensagensDoLead(S, l.id).length).length;
+  const badge = $("badge-conversas");
+  badge.textContent = comConversa || "";
+  badge.classList.toggle("oculto", !comConversa);
+  if (conversaSelecionadaId && !S.leads.some(l => l.id === conversaSelecionadaId)) {
+    conversaSelecionadaId = null;
+  }
   $("caixa-lista").innerHTML = leads.length
     ? `<div class="lista">` + leads.map(l => {
         const ultima = Core.ultimaMensagem(S, l.id);
-        return `<div class="item" data-lead="${esc(l.id)}">
+        const inicial = esc((l.nome || "?").trim().charAt(0).toUpperCase() || "?");
+        return `<div class="item conversa-item ${l.id === conversaSelecionadaId ? "selecionada" : ""}" data-lead="${esc(l.id)}">
+          <div class="avatar">${inicial}</div>
           <div class="cresce"><b>${esc(l.nome)}</b>
-          <small>${ultima ? esc(ultima.texto) : "Sem mensagens registradas ainda."}</small></div>
+          <small>${ultima ? esc(ultima.texto) : "Sem mensagens registradas ainda. Toque para abrir."}</small></div>
           ${tagOrigem(l.origem)}
-          <small>${esc(Core.etapaValida(l.etapa))}${ultima ? " · " + fmtData(ultima.em) : ""}</small>
+          <small>${ultima ? fmtData(ultima.em) : esc(Core.etapaValida(l.etapa))}</small>
         </div>`;
       }).join("") + `</div>`
-    : `<div class="vazio">Nenhum lead ainda. Cadastre o primeiro no funil.</div>`;
+    : `<div class="vazio"><b>Nenhuma conversa ainda.</b><br>
+       Quando um lead for cadastrado no funil, ele aparece aqui para você abrir a conversa.
+       As mensagens do WhatsApp conectado só entram sozinhas depois que o servidor for hospedado.</div>`;
   document.querySelectorAll("#caixa-lista .item").forEach(el =>
-    el.onclick = () => abrirLead(el.dataset.lead));
+    el.onclick = () => {
+      conversaSelecionadaId = el.dataset.lead;
+      rascunhoResposta = ""; statusResposta = "";
+      renderCaixa();
+      $("conversa-aberta").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  renderConversaAberta();
 }
+
+function renderConversaAberta() {
+  const layout = $("conversas-layout");
+  const caixa = $("conversa-aberta");
+  const l = S.leads.find(x => x.id === conversaSelecionadaId);
+  layout.classList.toggle("com-conversa", !!l);
+  if (!l) {
+    caixa.innerHTML = `<div class="vazio" style="border:0;margin:auto">
+      Toque numa conversa da lista para abrir aqui e responder.</div>`;
+    return;
+  }
+  const msgs = Core.mensagensDoLead(S, l.id);
+  const podeEnviar = !!endpointWhatsApp() && l.origem === "WhatsApp";
+  caixa.innerHTML = `
+    <div class="conversa-cabecalho">
+      <button id="btn-voltar-conversas" class="secundario">← Voltar</button>
+      <div class="avatar">${esc((l.nome || "?").trim().charAt(0).toUpperCase() || "?")}</div>
+      <div class="cresce" style="flex:1;min-width:0"><b>${esc(l.nome)}</b>
+        <small>${esc(l.contato || "sem contato")} · ${esc(l.origem || "Manual")} · ${esc(Core.etapaValida(l.etapa))}</small></div>
+      <button id="btn-ficha-conversa" class="secundario">Ficha</button>
+    </div>
+    <div class="conversa-mensagens" id="conversa-mensagens">
+      ${msgs.length ? msgs.map(m =>
+        `<div class="bolha ${m.direcao === "saida" ? "saida" : "entrada"}">${esc(m.texto)}
+          <small>${m.direcao === "saida" ? esc(m.autor || "Equipe") : esc(l.nome)} · ${esc(m.canal || "")} · ${fmtData(m.em)}</small></div>`).join("")
+        : `<div class="vazio" style="border:0">Nenhuma mensagem registrada nesta conversa ainda.</div>`}
+    </div>
+    <div class="responder">
+      <label for="resposta-texto">Responder para ${esc(l.nome)}</label>
+      <textarea id="resposta-texto" rows="2"
+        placeholder="${podeEnviar ? "Escreva a resposta..." : "Escreva aqui para registrar no CRM..."}">${esc(rascunhoResposta)}</textarea>
+      <div class="acoes">
+        <button id="btn-enviar-resposta" ${podeEnviar && !enviandoResposta ? "" : "disabled"}>
+          ${enviandoResposta ? "Enviando..." : podeEnviar ? "Enviar pelo WhatsApp" : "Enviar pelo WhatsApp (libera após hospedar o servidor)"}</button>
+        <button id="btn-registrar-resposta" class="secundario">Só registrar no CRM (não envia)</button>
+      </div>
+      <div class="responder-status" aria-live="polite">${esc(statusResposta)}</div>
+    </div>`;
+  const area = $("conversa-mensagens");
+  area.scrollTop = area.scrollHeight;
+  $("btn-voltar-conversas").onclick = () => {
+    conversaSelecionadaId = null; rascunhoResposta = ""; statusResposta = "";
+    renderCaixa();
+  };
+  $("btn-ficha-conversa").onclick = () => abrirLead(l.id);
+  $("resposta-texto").addEventListener("input", e => { rascunhoResposta = e.target.value; });
+  $("btn-registrar-resposta").onclick = () => registrarResposta(l, false);
+  $("btn-enviar-resposta").onclick = () => registrarResposta(l, true);
+}
+
+async function registrarResposta(l, enviar) {
+  const texto = ($("resposta-texto")?.value || rascunhoResposta || "").trim();
+  if (!texto) { statusResposta = "Escreva a mensagem primeiro."; renderCaixa(); return; }
+  if (enviar) {
+    const digitos = String(l.contato || "").replace(/\D/g, "");
+    if (digitos.length < 10) {
+      statusResposta = "Este lead não tem número de WhatsApp válido na ficha. Abra a Ficha e confira o contato.";
+      renderCaixa(); return;
+    }
+    enviandoResposta = true; statusResposta = "Enviando pelo WhatsApp..."; renderCaixa();
+    try {
+      await chamarServidorWhatsApp("/whatsapp/enviar", {
+        method: "POST", body: JSON.stringify({ numero: digitos, texto })
+      });
+    } catch (e) {
+      enviandoResposta = false;
+      statusResposta = "Não enviou: " + e.message;
+      renderCaixa(); return;
+    }
+    enviandoResposta = false;
+  }
+  S.conversas.push({
+    id: Core.novoId("co"), leadId: l.id, canal: l.origem || "Manual",
+    direcao: "saida", autor: usuarioAtual?.email || "Equipe",
+    texto, em: new Date().toISOString()
+  });
+  rascunhoResposta = "";
+  statusResposta = enviar ? "Mensagem enviada pelo WhatsApp." :
+    "Registrado no CRM. Nada foi enviado para o lead.";
+  mudou();
+}
+
 $("filtro-canal").addEventListener("change", renderCaixa);
 
 function renderTarefas() {
