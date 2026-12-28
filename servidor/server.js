@@ -42,7 +42,11 @@ const BLOQUEIO_MS = Number(process.env.WA_BLOQUEIO_MINUTOS || 15) * 60 * 1000;
 const ATENDIMENTO_AUTOMATICO = /^(1|true|sim)$/i.test(process.env.ATENDIMENTO_AUTOMATICO || "");
 
 function normalizarNumero(bruto) {
-  const d = String(bruto || "").replace(/\D/g, "");
+  let d = String(bruto || "").replace(/\D/g, "");
+  // Contato salvo com zero de tronco (ex.: 062 98487-6321) ou 55 + 0 + DDD:
+  // sem tirar o zero, o número passava de 13 dígitos e a fila rejeitava.
+  d = d.replace(/^0+/, "");
+  if (d.startsWith("55")) d = "55" + d.slice(2).replace(/^0+/, "");
   const n = d.startsWith("55") ? d : "55" + d;
   return n.length >= 12 && n.length <= 13 ? n : null;
 }
@@ -138,7 +142,8 @@ async function gravarNoCrm(numero, nome, direcao, texto, mensagemId, em) {
     await supabaseFetch("/rest/v1/leads?on_conflict=client_id", {
       metodo: "POST", token, chave: SERVICE_ROLE || SUPABASE_ANON_KEY,
       prefer: "resolution=ignore-duplicates,return=minimal",
-      corpo: [{ client_id: leadId, nome: nome || numero, contato: numero,
+      corpo: [{ client_id: leadId,
+        nome: nome && nome !== "CompleVET" ? nome : numero, contato: numero,
         origem: "WhatsApp", etapa: "Novo lead" }]
     });
     await supabaseFetch("/rest/v1/conversas?on_conflict=client_id", {
@@ -289,13 +294,14 @@ async function iniciarSocket() {
       if (connection === "close") {
         const code = lastDisconnect?.error?.output?.statusCode;
         console.log("DESCONECTADO", code);
-        const eraConectado = estado.conexao === "conectado";
         if (estado.conexao !== "aguardando_confirmacao") estado.conexao = "desconectado";
         sock = null; iniciando = null;
         if (code === DisconnectReason.loggedOut) {
           estado.conexao = "desconectado"; estado.numero = null; estado.codigo = null;
           fs.rmSync(AUTH_DIR, { recursive: true, force: true });
-        } else if (eraConectado) {
+        } else if (fs.existsSync(path.join(AUTH_DIR, "creds.json"))) {
+          // Sessão salva existe: reconecta sempre (antes só reconectava se
+          // já estivesse "conectado", e uma queda 428 deixava a fila parada).
           setTimeout(() => iniciarSocket().catch(e => console.log("RECONECTAR_ERRO", e.message)), 5000);
         }
       }
@@ -386,7 +392,21 @@ async function enviarMensagem(numero, texto) {
     const erro = new Error("WhatsApp não está conectado neste servidor.");
     erro.status = 409; throw erro;
   }
-  const jid = numero + "@s.whatsapp.net";
+  // Resolve o JID real no WhatsApp (com/sem o 9 do celular): mandar para o
+  // formato errado aceita na fila mas não entrega. Se não existe, erro claro.
+  let jid = numero + "@s.whatsapp.net";
+  try {
+    const achados = await sock.onWhatsApp(numero);
+    const contato = Array.isArray(achados) && achados[0];
+    if (contato && contato.exists && contato.jid) jid = contato.jid;
+    else if (contato && contato.exists === false) {
+      const erro = new Error("Esse número não tem WhatsApp: " + numero);
+      erro.status = 400; throw erro;
+    }
+  } catch (e) {
+    if (e.status === 400) throw e;
+    console.log("ONWHATSAPP_ERRO", e.message);
+  }
   const sent = await sock.sendMessage(jid, { text: texto });
   if (sent?.key?.id) enviados.add(sent.key.id);
   const registro = registrarMensagem({ id: sent?.key?.id, numero,
@@ -508,10 +528,18 @@ async function processarFila() {
 }
 
 if (require.main === module) {
+  process.on("unhandledRejection", e => console.log("ERRO_NAO_TRATADO", e && e.message || e));
   servidor.listen(PORTA, () => console.log("Servidor WhatsApp do CRM na porta", PORTA));
   sincronizarInbox().catch(() => {});
   setInterval(() => processarFila().catch(() => {}), 5000);
   setInterval(() => sincronizarInbox().catch(() => {}), 60000);
+  // Vigia: sessão salva e desconectado = religa sozinho, sem esperar código.
+  setInterval(() => {
+    if (estado.conexao === "desconectado" &&
+        fs.existsSync(path.join(AUTH_DIR, "creds.json"))) {
+      iniciarSocket().catch(e => console.log("VIGIA_RECONECTAR_ERRO", e.message));
+    }
+  }, 30000);
   // Se já existe sessão salva, reconecta sozinho ao subir.
   if (fs.existsSync(path.join(AUTH_DIR, "creds.json"))) {
     iniciarSocket().catch(e => console.log("SESSAO_ERRO", e.message));

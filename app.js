@@ -304,12 +304,39 @@ function renderConversaAberta() {
   $("btn-enviar-resposta").onclick = () => registrarResposta(l, true);
 }
 
+async function acompanharFila(clientId) {
+  // Confirma de verdade: a fila vira "enviado" quando o servidor entrega no
+  // WhatsApp. Sem confirmação em 30s, avisa em vez de fingir que foi.
+  for (const espera of [6000, 6000, 8000, 10000]) {
+    await new Promise(r => setTimeout(r, espera));
+    try {
+      await supabase.renovarSePreciso();
+      const linhas = await supabase.request(
+        "/rest/v1/fila_envio?select=status,erro&client_id=eq." +
+        encodeURIComponent(clientId), { method: "GET" });
+      const item = Array.isArray(linhas) && linhas[0];
+      if (item && item.status === "enviado") {
+        statusResposta = "Mensagem enviada pelo WhatsApp.";
+        renderCaixa(); return;
+      }
+      if (item && item.status === "erro") {
+        statusResposta = "Não enviou: " + (item.erro || "erro no servidor do WhatsApp.");
+        renderCaixa(); return;
+      }
+    } catch (_) { /* tenta de novo na próxima volta */ }
+  }
+  statusResposta = "Ainda na fila: o servidor do WhatsApp não confirmou o envio. " +
+    "A mensagem sai sozinha quando ele religar; não precisa mandar de novo.";
+  renderCaixa();
+}
+
 async function registrarResposta(l, enviar) {
   let idMensagemEnviada = null;
+  let idFila = null;
   const texto = ($("resposta-texto")?.value || rascunhoResposta || "").trim();
   if (!texto) { statusResposta = "Escreva a mensagem primeiro."; renderCaixa(); return; }
   if (enviar) {
-    const digitos = String(l.contato || "").replace(/\D/g, "");
+    const digitos = String(l.contato || "").replace(/\D/g, "").replace(/^0+/, "");
     if (digitos.length < 10) {
       statusResposta = "Este lead não tem número de WhatsApp válido na ficha. Abra a Ficha e confira o contato.";
       renderCaixa(); return;
@@ -325,9 +352,10 @@ async function registrarResposta(l, enviar) {
         // Sem servidor hospedado: a resposta entra na fila do Supabase e o
         // servidor local envia pelo WhatsApp conectado em poucos segundos.
         await supabase.renovarSePreciso();
+        idFila = Core.novoId("fila");
         await supabase.request("/rest/v1/fila_envio", {
           method: "POST", headers: { Prefer: "return=minimal" },
-          body: JSON.stringify([{ client_id: Core.novoId("fila"),
+          body: JSON.stringify([{ client_id: idFila,
             numero: digitos, texto }])
         });
       }
@@ -346,9 +374,10 @@ async function registrarResposta(l, enviar) {
   rascunhoResposta = "";
   statusResposta = enviar
     ? (endpointWhatsApp() ? "Mensagem enviada pelo WhatsApp."
-      : "Resposta na fila: o servidor envia pelo WhatsApp em poucos segundos.")
+      : "Enviando pelo WhatsApp... confirmando a entrega.")
     : "Registrado no CRM. Nada foi enviado para o lead.";
   mudou();
+  if (idFila) acompanharFila(idFila);
 }
 
 $("filtro-canal").addEventListener("change", renderCaixa);

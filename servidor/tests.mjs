@@ -8,6 +8,8 @@ const { normalizarNumero, servidor } = require("./server.js");
 
 assert.equal(normalizarNumero("62 99999-9999"), "5562999999999");
 assert.equal(normalizarNumero("+55 62 98161-8773"), "5562981618773");
+assert.equal(normalizarNumero("062984876321"), "5562984876321");
+assert.equal(normalizarNumero("+55 062 98487-6321"), "5562984876321");
 assert.equal(normalizarNumero("123"), null);
 assert.equal(normalizarNumero(""), null);
 
