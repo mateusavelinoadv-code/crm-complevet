@@ -72,6 +72,13 @@
   .item .cresce b{display:block}
   .item .cresce small{color:var(--muted);display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .atrasada{color:var(--vermelho);font-weight:700}
+  .canais{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  .canal{background:var(--cartao);border:1px solid var(--borda);border-radius:14px;padding:18px}
+  .canal h3{margin:0 0 4px;color:var(--verde-escuro)}
+  .canal .conta{color:var(--muted);font-size:14px;margin-bottom:10px}
+  .canal p{color:var(--muted);font-size:13px}
+  .estado{display:inline-block;font-size:12px;font-weight:700;padding:3px 10px;border-radius:99px;background:#fdf3e0;color:var(--amarelo)}
+  .estado.conectado{background:#e7f6ec;color:var(--verde-escuro)}
   dialog{border:0;border-radius:16px;width:min(560px,94vw);padding:20px;max-height:92vh;overflow:auto}
   dialog::backdrop{background:rgba(6,61,32,.45)}
   dialog h3{margin:0 0 12px;color:var(--verde-escuro)}
@@ -139,6 +146,7 @@
     <button data-tela="tarefas">Tarefas</button>
     <button data-tela="cursos">Cursos</button>
     <button data-tela="modelos">Modelos</button>
+    <button data-tela="conexoes">Conexões</button>
   </nav>
 
   <main>
@@ -175,6 +183,12 @@
     <section id="tela-cursos" class="oculto">
       <div class="barra"><button id="btn-novo-curso">+ Novo curso</button></div>
       <div id="cursos-lista"></div>
+    </section>
+
+    <section id="tela-conexoes" class="oculto">
+      <div id="conexoes-lista"></div>
+      <p style="color:var(--muted);font-size:13px">Quem chama primeiro pelo canal conectado entra no funil como novo lead.
+      Respostas breves e humanizadas; nenhum preço, data ou certificação é prometido sem confirmação da equipe.</p>
     </section>
 
     <section id="tela-modelos" class="oculto">

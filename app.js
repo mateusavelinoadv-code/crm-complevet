@@ -134,7 +134,7 @@ $("btn-sair-aguardando").onclick = sair;
 document.querySelectorAll("#nav button").forEach(btn => {
   btn.onclick = () => {
     document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("ativo", b === btn));
-    for (const tela of ["funil", "caixa", "tarefas", "cursos", "modelos"]) {
+    for (const tela of ["funil", "caixa", "tarefas", "cursos", "modelos", "conexoes"]) {
       $("tela-" + tela).classList.toggle("oculto", tela !== btn.dataset.tela);
     }
   };
@@ -142,7 +142,7 @@ document.querySelectorAll("#nav button").forEach(btn => {
 
 // ---------- Render ----------
 function render() {
-  renderFunil(); renderCaixa(); renderTarefas(); renderCursos(); renderModelos();
+  renderFunil(); renderCaixa(); renderTarefas(); renderCursos(); renderModelos(); renderConexoes();
 }
 function tagOrigem(origem) {
   return `<span class="tag ${origem === "Instagram" ? "instagram" : ""}">${esc(origem || "Manual")}</span>`;
@@ -268,6 +268,21 @@ function renderModelos() {
     const m = S.modelos.find(x => x.id === btn.dataset.copiar);
     if (m) { await navigator.clipboard.writeText(m.texto); btn.textContent = "Copiado"; }
   });
+}
+
+function renderConexoes() {
+  const c = window.CANAIS_CONFIG || {};
+  const wa = c.whatsapp || {}, ig = c.instagram || {};
+  const cartao = (titulo, conta, canal) => `<div class="canal">
+      <h3>${esc(titulo)}</h3>
+      <div class="conta">${esc(conta || "")}</div>
+      <span class="estado ${canal.estado === "conectado" ? "conectado" : ""}">${esc(canal.estado || "não conectado")}</span>
+      <p>${esc(canal.detalhe || "")}</p>
+    </div>`;
+  $("conexoes-lista").innerHTML = `<div class="canais">` +
+    cartao("WhatsApp", wa.numero, wa) +
+    cartao("Instagram", ig.conta, ig) +
+    `</div>`;
 }
 
 // ---------- Diálogos ----------
