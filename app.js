@@ -15,6 +15,8 @@ let enviandoResposta = false;
 let syncTimer = null;
 let sincronizando = false;
 let syncPendente = false;
+let timerConversasWa = null;
+let buscandoConversasWa = false;
 
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c =>
@@ -87,6 +89,12 @@ async function aposLogin(user) {
   S = await supabase.carregarEstado();
   statusSync("salvo na nuvem");
   render();
+  buscarConversasWhatsApp();
+  clearInterval(timerConversasWa);
+  timerConversasWa = setInterval(() => {
+    buscarConversasWhatsApp();
+    buscarEstadoRemoto();
+  }, 12000);
 }
 $("btn-entrar").onclick = async () => {
   if (configPendente()) return;
@@ -124,6 +132,7 @@ $("link-recuperar").onclick = async () => {
   } catch (e) { avisoLogin("Erro: " + e.message, "erro"); }
 };
 async function sair() {
+  clearInterval(timerConversasWa);
   try { await supabase.sair(); } catch (_) { supabase.guardarSessao(null); }
   usuarioAtual = null;
   S = Core.estadoInicial();
@@ -141,6 +150,7 @@ document.querySelectorAll("#nav button").forEach(btn => {
     for (const tela of ["funil", "caixa", "tarefas", "cursos", "modelos", "conexoes"]) {
       $("tela-" + tela).classList.toggle("oculto", tela !== btn.dataset.tela);
     }
+    if (btn.dataset.tela === "caixa") buscarConversasWhatsApp();
   };
 });
 
@@ -201,14 +211,11 @@ function avisoConversas() {
   const el = $("conversas-aviso");
   if (endpointWhatsApp()) {
     el.className = "aviso-conversas ok";
-    el.textContent = "Servidor do WhatsApp ligado: as conversas entram aqui e você responde por esta tela.";
+    el.textContent = "WhatsApp ligado: as conversas que chegarem no número conectado aparecem aqui sozinhas, e você responde por esta tela tocando numa conversa.";
   } else {
-    el.className = "aviso-conversas";
-    el.innerHTML = "<b>WhatsApp conectado" + (wa.numero ? " no " + esc(wa.numero) : "") +
-      ", mas as conversas ainda não entram sozinhas aqui.</b> " +
-      "Responder pelo CRM só libera depois que o servidor for hospedado (Render, adiado). " +
-      "Por enquanto esta tela mostra só as conversas registradas no CRM — nenhuma conversa foi inventada. " +
-      "Você pode abrir uma conversa e usar “Só registrar no CRM” para anotar o que foi falado (isso não envia mensagem).";
+    el.className = "aviso-conversas ok";
+    el.textContent = "WhatsApp conectado" + (wa.numero ? " no " + wa.numero : "") +
+      ": as conversas que chegarem aparecem aqui sozinhas. Toque numa conversa e responda por esta tela.";
   }
 }
 
@@ -237,8 +244,7 @@ function renderCaixa() {
         </div>`;
       }).join("") + `</div>`
     : `<div class="vazio"><b>Nenhuma conversa ainda.</b><br>
-       Quando um lead for cadastrado no funil, ele aparece aqui para você abrir a conversa.
-       As mensagens do WhatsApp conectado só entram sozinhas depois que o servidor for hospedado.</div>`;
+       Quando alguém mandar mensagem para o WhatsApp conectado, a conversa aparece aqui sozinha. Toque nela para responder pelo CRM.</div>`;
   document.querySelectorAll("#caixa-lista .item").forEach(el =>
     el.onclick = () => {
       conversaSelecionadaId = el.dataset.lead;
@@ -260,7 +266,7 @@ function renderConversaAberta() {
     return;
   }
   const msgs = Core.mensagensDoLead(S, l.id);
-  const podeEnviar = !!endpointWhatsApp() && l.origem === "WhatsApp";
+  const podeEnviar = l.origem === "WhatsApp";
   caixa.innerHTML = `
     <div class="conversa-cabecalho">
       <button id="btn-voltar-conversas" class="secundario">← Voltar</button>
@@ -281,7 +287,7 @@ function renderConversaAberta() {
         placeholder="${podeEnviar ? "Escreva a resposta..." : "Escreva aqui para registrar no CRM..."}">${esc(rascunhoResposta)}</textarea>
       <div class="acoes">
         <button id="btn-enviar-resposta" ${podeEnviar && !enviandoResposta ? "" : "disabled"}>
-          ${enviandoResposta ? "Enviando..." : podeEnviar ? "Enviar pelo WhatsApp" : "Enviar pelo WhatsApp (libera após hospedar o servidor)"}</button>
+          ${enviandoResposta ? "Enviando..." : "Enviar pelo WhatsApp"}</button>
         <button id="btn-registrar-resposta" class="secundario">Só registrar no CRM (não envia)</button>
       </div>
       <div class="responder-status" aria-live="polite">${esc(statusResposta)}</div>
@@ -299,6 +305,7 @@ function renderConversaAberta() {
 }
 
 async function registrarResposta(l, enviar) {
+  let idMensagemEnviada = null;
   const texto = ($("resposta-texto")?.value || rascunhoResposta || "").trim();
   if (!texto) { statusResposta = "Escreva a mensagem primeiro."; renderCaixa(); return; }
   if (enviar) {
@@ -309,9 +316,21 @@ async function registrarResposta(l, enviar) {
     }
     enviandoResposta = true; statusResposta = "Enviando pelo WhatsApp..."; renderCaixa();
     try {
-      await chamarServidorWhatsApp("/whatsapp/enviar", {
-        method: "POST", body: JSON.stringify({ numero: digitos, texto })
-      });
+      if (endpointWhatsApp()) {
+        const r = await chamarServidorWhatsApp("/whatsapp/enviar", {
+          method: "POST", body: JSON.stringify({ numero: digitos, texto })
+        });
+        idMensagemEnviada = r.mensagemId || null;
+      } else {
+        // Sem servidor hospedado: a resposta entra na fila do Supabase e o
+        // servidor local envia pelo WhatsApp conectado em poucos segundos.
+        await supabase.renovarSePreciso();
+        await supabase.request("/rest/v1/fila_envio", {
+          method: "POST", headers: { Prefer: "return=minimal" },
+          body: JSON.stringify([{ client_id: Core.novoId("fila"),
+            numero: digitos, texto }])
+        });
+      }
     } catch (e) {
       enviandoResposta = false;
       statusResposta = "Não enviou: " + e.message;
@@ -319,14 +338,16 @@ async function registrarResposta(l, enviar) {
     }
     enviandoResposta = false;
   }
-  S.conversas.push({
-    id: Core.novoId("co"), leadId: l.id, canal: l.origem || "Manual",
+  if (!idMensagemEnviada || !S.conversas.some(m => m.id === idMensagemEnviada)) S.conversas.push({
+    id: idMensagemEnviada || Core.novoId("co"), leadId: l.id, canal: l.origem || "Manual",
     direcao: "saida", autor: usuarioAtual?.email || "Equipe",
     texto, em: new Date().toISOString()
   });
   rascunhoResposta = "";
-  statusResposta = enviar ? "Mensagem enviada pelo WhatsApp." :
-    "Registrado no CRM. Nada foi enviado para o lead.";
+  statusResposta = enviar
+    ? (endpointWhatsApp() ? "Mensagem enviada pelo WhatsApp."
+      : "Resposta na fila: o servidor envia pelo WhatsApp em poucos segundos.")
+    : "Registrado no CRM. Nada foi enviado para o lead.";
   mudou();
 }
 
@@ -420,6 +441,73 @@ async function chamarServidorWhatsApp(caminho, opcoes = {}) {
   const dados = await resp.json().catch(() => ({}));
   if (!resp.ok) throw new Error(dados.erro || ("o servidor respondeu " + resp.status));
   return dados;
+}
+// Busca as mensagens que o servidor do WhatsApp guardou e grava no CRM
+// (Supabase) com os direitos do membro logado. Sem conversa inventada:
+// só entra o que chegou de verdade no número conectado.
+async function buscarConversasWhatsApp() {
+  if (!endpointWhatsApp() || buscandoConversasWa || !usuarioAtual) return;
+  buscandoConversasWa = true;
+  try {
+    const desde = Number(localStorage.getItem("crm-complevet-wa-seq") || 0) || 0;
+    const dados = await chamarServidorWhatsApp("/whatsapp/conversas?desde=" + desde);
+    let adicionadas = 0;
+    for (const m of dados.mensagens || []) {
+      const numero = String(m.numero || "").replace(/\D/g, "");
+      if (!numero || !m.texto) continue;
+      const leadId = "wa-" + numero;
+      let lead = S.leads.find(l => l.id === leadId) ||
+        S.leads.find(l => String(l.contato || "").replace(/\D/g, "") === numero);
+      if (!lead) {
+        lead = { id: leadId, nome: m.nome && m.direcao === "entrada" ? m.nome : numero,
+          contato: numero, origem: "WhatsApp", curso: "", etapa: "Novo lead",
+          responsavel: "", observacoes: "", consentimento: false, optOut: false,
+          criadoEm: m.em || new Date().toISOString() };
+        S.leads.unshift(lead);
+      } else if (m.direcao === "entrada" && m.nome &&
+          (lead.nome === numero || lead.nome === lead.contato)) {
+        lead.nome = m.nome;
+      }
+      if (!S.conversas.some(c => c.id === m.id)) {
+        S.conversas.push({ id: m.id, leadId: lead.id, canal: "WhatsApp",
+          direcao: m.direcao === "entrada" ? "entrada" : "saida",
+          autor: m.direcao === "entrada" ? (m.nome || lead.nome) : "CompleVET",
+          texto: m.texto, em: m.em || new Date().toISOString() });
+        adicionadas++;
+      }
+    }
+    if (dados.ultimoSeq) {
+      localStorage.setItem("crm-complevet-wa-seq", String(dados.ultimoSeq));
+    }
+    if (adicionadas) {
+      // Não roubar o foco de quem está digitando a resposta.
+      if (document.activeElement?.id === "resposta-texto") agendarSync();
+      else mudou();
+    }
+  } catch (_) { /* servidor fora do ar: a tela já avisa pelo estado da conexão */ }
+  finally { buscandoConversasWa = false; }
+}
+// Conversas que o servidor gravou direto no Supabase aparecem sem recarregar:
+// busca o estado remoto e só acrescenta o que é novo (nada é apagado aqui).
+let buscandoEstadoRemoto = false;
+async function buscarEstadoRemoto() {
+  if (buscandoEstadoRemoto || !usuarioAtual || sincronizando) return;
+  buscandoEstadoRemoto = true;
+  try {
+    const remoto = await supabase.carregarEstado();
+    let adicionadas = 0;
+    for (const lead of remoto.leads) {
+      if (!S.leads.some(l => l.id === lead.id)) { S.leads.unshift(lead); adicionadas++; }
+    }
+    for (const msg of remoto.conversas) {
+      if (!S.conversas.some(c => c.id === msg.id)) { S.conversas.push(msg); adicionadas++; }
+    }
+    if (adicionadas) {
+      if (document.activeElement?.id === "resposta-texto") agendarSync();
+      else mudou();
+    }
+  } catch (_) { /* sem rede: tenta no próximo ciclo */ }
+  finally { buscandoEstadoRemoto = false; }
 }
 function aplicarStatusWhatsApp(dados) {
   if (!dados) return;

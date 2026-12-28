@@ -23,7 +23,14 @@ const PORTA = Number(process.env.PORT || 10000);
 const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || "";
 const SERVICE_ROLE = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+// Usuário robô (membro da equipe): caminho local sem service_role. O servidor
+// loga como ele para gravar recebidas e enviar a fila do CRM.
+const BOT_EMAIL = process.env.SUPABASE_BOT_EMAIL || "";
+const BOT_PASSWORD = process.env.SUPABASE_BOT_PASSWORD || "";
 const AUTH_DIR = process.env.WA_AUTH_DIR || path.join(__dirname, "auth");
+// Caixa local de mensagens: o CRM (logado como membro) busca daqui e grava no
+// Supabase com os direitos da própria equipe — assim funciona sem service_role.
+const INBOX_FILE = process.env.WA_INBOX_FILE || path.join(__dirname, "inbox.json");
 const ORIGENS = (process.env.ORIGENS_PERMITIDAS ||
   "https://mateusavelinoadv-code.github.io,http://localhost:8000,http://127.0.0.1:8000")
   .split(",").map(s => s.trim()).filter(Boolean);
@@ -96,26 +103,89 @@ async function autorizar(req) {
   return membro;
 }
 
-// Grava lead + conversa no CRM (só com service_role no servidor).
-async function gravarNoCrm(jid, nome, textoEntrada, textoSaida) {
-  if (!SERVICE_ROLE) return;
-  const numero = jid.split("@")[0];
+// Sessão do usuário robô no Supabase (renova sozinha; tenta de novo se a
+// conta ainda não foi liberada em equipe_membros pelo SQL de instalação).
+let sessaoBot = null;
+async function tokenBot() {
+  if (SERVICE_ROLE) return SERVICE_ROLE;
+  if (!BOT_EMAIL || !BOT_PASSWORD || !SUPABASE_URL || !SUPABASE_ANON_KEY) return null;
+  if (sessaoBot && sessaoBot.expiraEm - Date.now() > 60000) return sessaoBot.token;
+  try {
+    const dados = await supabaseFetch("/auth/v1/token?grant_type=password", {
+      metodo: "POST", corpo: { email: BOT_EMAIL, password: BOT_PASSWORD } });
+    sessaoBot = { token: dados.access_token,
+      expiraEm: Date.now() + Number(dados.expires_in || 3600) * 1000 };
+    console.log("BOT_SUPABASE logado");
+    return sessaoBot.token;
+  } catch (e) {
+    console.log("BOT_SUPABASE login falhou (conta liberada?):", e.message);
+    return null;
+  }
+}
+
+// Grava lead + conversa no CRM. Lead/conversa existentes não são sobrescritos
+// (ignore-duplicates): etapa e ficha que a equipe mexeu ficam intactas.
+async function gravarNoCrm(numero, nome, direcao, texto, mensagemId, em) {
+  const token = await tokenBot();
+  if (!token || !numero || !texto) return false;
   const leadId = "wa-" + numero;
   try {
     await supabaseFetch("/rest/v1/leads?on_conflict=client_id", {
-      metodo: "POST", token: SERVICE_ROLE, chave: SERVICE_ROLE,
-      prefer: "resolution=merge-duplicates",
+      metodo: "POST", token, chave: SERVICE_ROLE || SUPABASE_ANON_KEY,
+      prefer: "resolution=ignore-duplicates,return=minimal",
       corpo: [{ client_id: leadId, nome: nome || numero, contato: numero,
         origem: "WhatsApp", etapa: "Novo lead" }]
     });
-    const conversas = [{ client_id: "wa-msg-" + Date.now() + "-in", lead_client_id: leadId,
-      canal: "WhatsApp", direcao: "entrada", autor: nome || numero, texto: textoEntrada }];
-    if (textoSaida) conversas.push({ client_id: "wa-msg-" + Date.now() + "-out",
-      lead_client_id: leadId, canal: "WhatsApp", direcao: "saida",
-      autor: "CompleVET", texto: textoSaida });
-    await supabaseFetch("/rest/v1/conversas", {
-      metodo: "POST", token: SERVICE_ROLE, chave: SERVICE_ROLE, corpo: conversas });
-  } catch (e) { console.log("CRM_GRAVAR_ERRO", e.message); }
+    await supabaseFetch("/rest/v1/conversas?on_conflict=client_id", {
+      metodo: "POST", token, chave: SERVICE_ROLE || SUPABASE_ANON_KEY,
+      prefer: "resolution=ignore-duplicates,return=minimal",
+      corpo: [{ client_id: mensagemId || ("wa-local-" + Date.now()),
+        lead_client_id: leadId, canal: "WhatsApp", direcao,
+        autor: direcao === "entrada" ? (nome || numero) : "CompleVET",
+        texto, criado_em: em || new Date().toISOString() }]
+    });
+    return true;
+  } catch (e) { console.log("CRM_GRAVAR_ERRO", e.message); return false; }
+}
+
+// ---------- Caixa local de mensagens (para a aba Conversas) ----------
+let inbox = { seq: 0, mensagens: [] };
+try {
+  if (fs.existsSync(INBOX_FILE)) inbox = JSON.parse(fs.readFileSync(INBOX_FILE, "utf8"));
+} catch (_) { inbox = { seq: 0, mensagens: [] }; }
+if (!Array.isArray(inbox.mensagens)) inbox = { seq: 0, mensagens: [] };
+function registrarMensagem({ id, numero, nome, direcao, texto, em }) {
+  if (!texto || !numero) return null;
+  const chave = id ? "wa-" + id : null;
+  if (chave && inbox.mensagens.some(m => m.id === chave)) return null;
+  const registro = { seq: ++inbox.seq, id: chave || ("wa-local-" + inbox.seq),
+    numero, nome: nome || "", direcao, texto,
+    em: em || new Date().toISOString() };
+  inbox.mensagens.push(registro);
+  if (inbox.mensagens.length > 1000) inbox.mensagens = inbox.mensagens.slice(-1000);
+  try {
+    fs.mkdirSync(path.dirname(INBOX_FILE), { recursive: true });
+    fs.writeFileSync(INBOX_FILE, JSON.stringify(inbox));
+  } catch (e) { console.log("INBOX_GRAVAR_ERRO", e.message); }
+  gravarNoCrm(numero, nome, direcao, texto, registro.id, registro.em)
+    .catch(() => {});
+  return registro;
+}
+// Reenvia a caixa local ao Supabase (dedupe por id): cobre mensagens que
+// chegaram antes de a conta robô ser liberada.
+async function sincronizarInbox() {
+  const token = await tokenBot();
+  if (!token) return;
+  for (const m of inbox.mensagens.slice(-300)) {
+    await gravarNoCrm(m.numero, m.nome, m.direcao, m.texto, m.id, m.em);
+  }
+}
+// Número real do contato: resolve o formato @lid pelo JID alternativo.
+function numeroDoJid(msg) {
+  const jid = msg.key.remoteJid || "";
+  const alt = msg.key.remoteJidAlt || msg.key.participantAlt || "";
+  const fonte = jid.endsWith("@lid") && alt ? alt : jid;
+  return fonte.split("@")[0].split(":")[0];
 }
 
 // ---------- Atendimento CompleVET (breve, humanizado, sem inventar) ----------
@@ -149,7 +219,10 @@ async function responder(s, jid, texto) {
   await sleep(Math.min(1200 + texto.length * 30, 6000));
   const sent = await s.sendMessage(jid, { text: texto });
   if (sent?.key?.id) enviados.add(sent.key.id);
+  registrarMensagem({ id: sent?.key?.id, numero: jid.split("@")[0],
+    nome: "CompleVET", direcao: "saida", texto });
   await s.sendPresenceUpdate("paused", jid).catch(() => {});
+  return sent;
 }
 
 // ---------- Socket do WhatsApp (Baileys) ----------
@@ -162,7 +235,15 @@ async function iniciarSocket() {
     fs.mkdirSync(AUTH_DIR, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
     const { version } = await fetchLatestBaileysVersion();
-    const s = makeWASocket({ version, auth: state, logger: pino({ level: "silent" }),
+    let agent;
+    if (process.env.https_proxy || process.env.HTTPS_PROXY) {
+      try {
+        const { HttpsProxyAgent } = require("https-proxy-agent");
+        agent = new HttpsProxyAgent(process.env.https_proxy || process.env.HTTPS_PROXY);
+      } catch (_) { agent = undefined; }
+    }
+    const s = makeWASocket({ version, auth: state, agent, fetchAgent: agent,
+      logger: pino({ level: "silent" }),
       printQRInTerminal: false, browser: ["Ubuntu", "Chrome", "20.0.04"] });
     sock = s;
     s.ev.on("creds.update", saveCreds);
@@ -219,15 +300,28 @@ async function iniciarSocket() {
         const jid = msg.key.remoteJid;
         if (!jid || jid.endsWith("@g.us") || jid === "status@broadcast") continue;
         const texto = msg.message?.conversation || msg.message?.extendedTextMessage?.text || "";
+        const numero = numeroDoJid(msg);
+        const em = msg.messageTimestamp
+          ? new Date(Number(msg.messageTimestamp) * 1000).toISOString() : undefined;
         if (msg.key.fromMe) {
-          if (texto && !enviados.has(msg.key.id)) pausas[jid] = Date.now() + 12 * 3600 * 1000;
+          // Mensagem que Mateus mandou pelo celular: entra na conversa do CRM
+          // e pausa o atendimento automático. As do próprio bot/CRM já foram
+          // registradas no envio (dedupe pelo id).
+          if (texto && !enviados.has(msg.key.id)) {
+            pausas[jid] = Date.now() + 12 * 3600 * 1000;
+            registrarMensagem({ id: msg.key.id, numero, nome: "CompleVET",
+              direcao: "saida", texto, em });
+          }
           continue;
         }
         if (!texto) continue;
+        // Toda mensagem recebida aparece na aba Conversas, mesmo com o
+        // atendimento automático pausado; a pausa só silencia a resposta.
+        registrarMensagem({ id: msg.key.id, numero, nome: msg.pushName || "",
+          direcao: "entrada", texto, em });
         if (pausas[jid] && pausas[jid] > Date.now()) continue;
-        leads[jid] = leads[jid] || { numero: jid.split("@")[0] };
+        leads[jid] = leads[jid] || { numero };
         const resposta = fluxo(leads[jid], texto, msg.pushName);
-        await gravarNoCrm(jid, leads[jid].nome || msg.pushName, texto, resposta);
         if (resposta) await responder(s, jid, resposta);
       }
     });
@@ -286,9 +380,11 @@ async function enviarMensagem(numero, texto) {
   const jid = numero + "@s.whatsapp.net";
   const sent = await sock.sendMessage(jid, { text: texto });
   if (sent?.key?.id) enviados.add(sent.key.id);
+  const registro = registrarMensagem({ id: sent?.key?.id, numero,
+    nome: "CompleVET", direcao: "saida", texto });
   // Humano assumiu a conversa: o atendimento automático silencia por 12h.
   pausas[jid] = Date.now() + 12 * 3600 * 1000;
-  return { enviado: true, numero };
+  return { enviado: true, numero, mensagemId: registro ? registro.id : null };
 }
 
 async function desconectar() {
@@ -334,6 +430,12 @@ const servidor = http.createServer(async (req, res) => {
     if (url.pathname === "/whatsapp/status" && req.method === "GET") {
       return responderJson(req, res, 200, statusPublico());
     }
+    if (url.pathname === "/whatsapp/conversas" && req.method === "GET") {
+      const desde = Number(url.searchParams.get("desde") || 0) || 0;
+      const mensagens = inbox.mensagens.filter(m => m.seq > desde).slice(-300);
+      return responderJson(req, res, 200, { mensagens, ultimoSeq: inbox.seq,
+        ...statusPublico(), codigo: undefined });
+    }
     if (url.pathname === "/whatsapp/codigo" && req.method === "POST") {
       const corpo = await lerCorpo(req);
       const numero = normalizarNumero(corpo.numero);
@@ -360,8 +462,47 @@ const servidor = http.createServer(async (req, res) => {
   }
 });
 
+// Fila de envio: respostas que a equipe escreveu no CRM (tabela fila_envio).
+let processandoFila = false;
+async function processarFila() {
+  if (processandoFila || estado.conexao !== "conectado") return;
+  const token = await tokenBot();
+  if (!token) return;
+  processandoFila = true;
+  try {
+    const pendentes = await supabaseFetch(
+      "/rest/v1/fila_envio?select=client_id,numero,texto&status=eq.pendente" +
+      "&order=created_at.asc&limit=20",
+      { token, chave: SERVICE_ROLE || SUPABASE_ANON_KEY });
+    for (const item of pendentes || []) {
+      const numero = normalizarNumero(item.numero);
+      try {
+        if (!numero) throw new Error("número inválido na fila");
+        await enviarMensagem(numero, String(item.texto || ""));
+        await supabaseFetch("/rest/v1/fila_envio?client_id=eq." +
+          encodeURIComponent(item.client_id), {
+          metodo: "PATCH", token, chave: SERVICE_ROLE || SUPABASE_ANON_KEY,
+          prefer: "return=minimal", corpo: { status: "enviado", erro: "" } });
+        console.log("FILA enviado para", numero);
+      } catch (e) {
+        await supabaseFetch("/rest/v1/fila_envio?client_id=eq." +
+          encodeURIComponent(item.client_id), {
+          metodo: "PATCH", token, chave: SERVICE_ROLE || SUPABASE_ANON_KEY,
+          prefer: "return=minimal",
+          corpo: { status: "erro", erro: String(e.message || e).slice(0, 200) } })
+          .catch(() => {});
+        console.log("FILA_ERRO", e.message);
+      }
+    }
+  } catch (e) { console.log("FILA_LEITURA_ERRO", e.message); }
+  finally { processandoFila = false; }
+}
+
 if (require.main === module) {
   servidor.listen(PORTA, () => console.log("Servidor WhatsApp do CRM na porta", PORTA));
+  sincronizarInbox().catch(() => {});
+  setInterval(() => processarFila().catch(() => {}), 5000);
+  setInterval(() => sincronizarInbox().catch(() => {}), 60000);
   // Se já existe sessão salva, reconecta sozinho ao subir.
   if (fs.existsSync(path.join(AUTH_DIR, "creds.json"))) {
     iniciarSocket().catch(e => console.log("SESSAO_ERRO", e.message));

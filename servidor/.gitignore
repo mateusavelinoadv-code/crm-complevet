@@ -1,3 +1,5 @@
 auth/
 .env
 node_modules/
+inbox.json
+bin/

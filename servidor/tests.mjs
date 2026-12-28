@@ -23,5 +23,12 @@ const codigoSemLogin = await fetch(base + "/whatsapp/codigo", {
   body: JSON.stringify({ numero: "62999999999" })
 });
 assert.equal(codigoSemLogin.status, 401);
+const conversasSemLogin = await fetch(base + "/whatsapp/conversas");
+assert.equal(conversasSemLogin.status, 401);
+const enviarSemLogin = await fetch(base + "/whatsapp/enviar", {
+  method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ numero: "62999999999", texto: "oi" })
+});
+assert.equal(enviarSemLogin.status, 401);
 servidor.close();
 console.log("testes do servidor: ok");
