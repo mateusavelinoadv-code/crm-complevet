@@ -5,12 +5,12 @@ senha e dados na nuvem (Supabase). Funil de atendimento, caixa de entrada,
 ficha do lead com conversa registrada, tarefas, cursos, modelos de mensagem
 e importar/exportar CSV. Começa vazio, sem nenhum lead.
 
-O WhatsApp conecta pela aba **Conexões**: digite qualquer número, toque em
-**Gerar código** e confirme no celular. Quem gera o código e mantém a sessão
-é o servidor em `servidor/` (precisa ficar hospedado e ligado; ver
-`servidor/README.md` para as opções gratuita e paga). Sem o servidor no ar e
-a URL dele em `config.js`, a tela avisa que ele ainda não está ligado. O
-Instagram aguarda autorização no Meta.
+O WhatsApp está conectado desde 28/12/2026 às 10:14 no número
+62 98161-8773, com a sessão rodando localmente; a aba **Conexões** mostra
+esse estado. O servidor em `servidor/` ainda não está hospedado (Render
+adiado): gerar código e desconectar pela tela, e a entrada automática das
+conversas na caixa do CRM, só funcionam depois da hospedagem e de preencher
+a URL do servidor em `config.js`. O Instagram aguarda autorização no Meta.
 
 ## Como funciona o acesso
 

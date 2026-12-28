@@ -270,12 +270,15 @@ function renderModelos() {
   });
 }
 
+const waConfigInicial = window.CANAIS_CONFIG?.whatsapp || {};
 const conexaoWa = {
-  numero: localStorage.getItem("crm-complevet-whatsapp-numero") || "",
+  numero: localStorage.getItem("crm-complevet-whatsapp-numero") || waConfigInicial.numero || "",
   codigo: "",
   estadoServidor: "",
-  numeroConectado: "",
-  status: "Digite o número e toque em Gerar código. O código aparece aqui.",
+  numeroConectado: waConfigInicial.estado === "conectado" ? (waConfigInicial.numero || "") : "",
+  status: waConfigInicial.estado === "conectado"
+    ? "WhatsApp conectado" + (waConfigInicial.numero ? " no número " + waConfigInicial.numero : "") + "."
+    : "Digite o número e toque em Gerar código. O código aparece aqui.",
   gerando: false,
   timerStatus: null
 };
@@ -330,20 +333,22 @@ function acompanharStatusWhatsApp() {
 function renderConexoes() {
   const c = window.CANAIS_CONFIG || {};
   const wa = c.whatsapp || {}, ig = c.instagram || {};
+  const waConectado = conexaoWa.estadoServidor === "conectado" || wa.estado === "conectado";
+  const waNumero = conexaoWa.numeroConectado || wa.numero || "";
   // Não redesenha por cima enquanto a pessoa digita o número.
   if (document.activeElement?.id === "wa-numero") return;
   $("conexoes-lista").innerHTML = `<div class="canais">
     <div class="canal">
       <h3>WhatsApp</h3>
-      <div class="conta">Conectar pelo código de pareamento</div>
-      <span class="estado ${conexaoWa.estadoServidor === "conectado" ? "conectado" : ""}">${esc(conexaoWa.estadoServidor === "conectado" ? "conectado" : conexaoWa.estadoServidor === "aguardando_confirmacao" ? "aguardando você digitar o código" : wa.estado || "não conectado")}</span>
+      <div class="conta">${esc(waConectado && waNumero ? waNumero : "Conectar pelo código de pareamento")}</div>
+      <span class="estado ${waConectado ? "conectado" : ""}">${esc(waConectado ? "conectado" : conexaoWa.estadoServidor === "aguardando_confirmacao" ? "aguardando você digitar o código" : wa.estado || "não conectado")}</span>
       <p>${esc(wa.detalhe || "")}</p>
       <label for="wa-numero">Número do WhatsApp (com DDD)</label>
       <input id="wa-numero" inputmode="tel" autocomplete="tel"
         placeholder="Ex.: 62 99999-9999" value="${esc(conexaoWa.numero)}">
-      <button id="btn-gerar-codigo-wa" class="gerar" ${conexaoWa.gerando ? "disabled" : ""}>
+      <button id="btn-gerar-codigo-wa" class="gerar" ${conexaoWa.gerando || !endpointWhatsApp() ? "disabled" : ""}>
         ${conexaoWa.gerando ? "Gerando..." : "Gerar código"}</button>
-      ${conexaoWa.estadoServidor === "conectado" ?
+      ${conexaoWa.estadoServidor === "conectado" && endpointWhatsApp() ?
         '<button id="btn-desconectar-wa" class="gerar">Desconectar WhatsApp</button>' : ""}
       <div class="codigo-pareamento" aria-live="polite">
         <small>Código de pareamento</small>${esc(conexaoWa.codigo || "--------")}
