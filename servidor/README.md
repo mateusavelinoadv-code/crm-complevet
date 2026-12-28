@@ -34,25 +34,40 @@ Ver `.env.example`. Obrigatórias: `SUPABASE_URL`, `SUPABASE_ANON_KEY`
 (a pública). Recomendada: `SUPABASE_SERVICE_ROLE_KEY` (só no servidor,
 nunca no GitHub Pages). `ORIGENS_PERMITIDAS` com a origem do CRM.
 
-## Onde hospedar (verificado em 28/12/2026)
+## Onde hospedar — Render pago (escolha do Mateus em 28/12/2026)
 
-O servidor precisa ficar **sempre ligado** e guardar a sessão em disco.
-Opções:
+Mateus tentou a Oracle gratuita, não deu certo e escolheu o **Render
+pago**. O `render.yaml` na raiz do repositório já declara tudo: serviço
+web `crm-complevet-whatsapp`, plano Starter (sempre ligado, 512 MB),
+região Virginia, `rootDir: servidor`, disco persistente de 1 GB em
+`/var/data` (sessão em `/var/data/auth`), health check `/saude`.
 
-1. **Oracle Cloud Always Free (grátis, viável)** — VM gratuita permanente
-   (Ampere A1, 2 OCPU/12 GB, 200 GB de disco) na região escolhida no
-   cadastro. Custo R$ 0 dentro dos limites. Exige criar conta nova e cartão
-   para verificação de identidade; a Oracle pode retomar VM ociosa por 7
-   dias e há relatos de falta de capacidade na região. É a opção gratuita
-   que mantém sessão e atendimento 24h.
-2. **Render Starter (pago, mais simples)** — US$ 7/mês o serviço sempre
-   ligado + disco persistente US$ 0,25/GB/mês (1 GB basta). Deploy direto
-   do GitHub, sem administrar VM.
-3. **Render Free (grátis, NÃO serve para atendimento)** — dorme após 15 min
-   sem acesso e não tem disco persistente: a sessão se perde e mensagem de
-   cliente não acorda o servidor. Serve só para testar a geração do código.
+Custo: **US$ 7/mês + US$ 0,25/mês do disco = US$ 7,25/mês** (workspace
+Hobby gratuito; cartão internacional necessário). Render Free não serve:
+dorme após 15 min e não tem disco, a sessão se perde.
 
-Nada foi comprado nem conta criada: a escolha é do Mateus.
+### Passo do Mateus (uma vez)
+
+1. Criar conta em render.com, de preferência **com o GitHub**
+   (`mateusavelinoadv-code`), e cadastrar o cartão quando pedir.
+2. **New → Blueprint**, conectar o repositório `crm-complevet`, branch
+   `main`. O Render lê o `render.yaml` sozinho.
+3. Quando pedir as variáveis `sync: false`, colar **só no painel do
+   Render** (nunca no GitHub nem no chat):
+   - `SUPABASE_ANON_KEY`: a chave pública anon (Supabase → Project
+     Settings → API Keys).
+   - `SUPABASE_SERVICE_ROLE_KEY`: a chave `service_role` do mesmo lugar.
+     É segredo: só existe no painel do Render.
+4. Confirmar a criação (plano Starter + disco de 1 GB) e aguardar o
+   deploy ficar **Live**. A URL será
+   `https://crm-complevet-whatsapp.onrender.com` (se o nome estiver
+   ocupado, o Render acrescenta um sufixo — usar a URL que ele mostrar).
+5. Avisar o Muse com a URL: ele cola em `config.js`
+   (`CANAIS_CONFIG.whatsapp.endpoint`), republica o CRM e Mateus conecta
+   qualquer número na aba **Conexões** → **Gerar código**.
+
+Nada foi comprado nem conta criada pelo Muse: conta e cartão são do
+Mateus.
 
 ## Subir (resumo)
 

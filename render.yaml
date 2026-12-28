@@ -1,0 +1,33 @@
+# Blueprint do Render — servidor do WhatsApp do CRM CompleVET.
+# Mateus escolheu o Render pago em 28/12/2026 (Oracle gratuita descartada).
+# Custo: Starter US$ 7/mês + disco de 1 GB US$ 0,25/mês = US$ 7,25/mês.
+# Nenhum segredo neste arquivo: as chaves marcadas sync: false são pedidas
+# no painel do Render na criação e nunca ficam no GitHub.
+services:
+  - type: web
+    name: crm-complevet-whatsapp
+    runtime: node
+    plan: starter
+    region: virginia
+    rootDir: servidor
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /saude
+    numInstances: 1
+    disk:
+      name: whatsapp-auth
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SUPABASE_URL
+        value: https://ybaiivdbxnjmcgcitetp.supabase.co
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: WA_AUTH_DIR
+        value: /var/data/auth
+      - key: ORIGENS_PERMITIDAS
+        value: https://mateusavelinoadv-code.github.io
