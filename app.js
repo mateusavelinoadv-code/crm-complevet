@@ -1,0 +1,527 @@
+"use strict";
+const Core = window.ComplevetCrmCore;
+const supabase = new Core.SupabaseClient({
+  url: (window.SUPABASE_CONFIG || {}).url,
+  anonKey: (window.SUPABASE_CONFIG || {}).anonKey,
+  storage: window.localStorage
+});
+
+let S = Core.estadoInicial();
+let usuarioAtual = null;
+let syncTimer = null;
+let sincronizando = false;
+let syncPendente = false;
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const hojeIso = () => new Date().toISOString().slice(0, 10);
+const fmtData = iso => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit",
+    hour: "2-digit", minute: "2-digit" });
+};
+const fmtDia = iso => {
+  if (!iso) return "";
+  const [a, m, d] = String(iso).slice(0, 10).split("-");
+  return d && m && a ? `${d}/${m}/${a}` : "";
+};
+const fmtPreco = v => {
+  const n = Number(String(v).replace(",", "."));
+  return v === "" || v === null || v === undefined || !Number.isFinite(n) ? "" :
+    n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+};
+
+// ---------- Sincronização ----------
+function statusSync(texto) { $("sync-status").textContent = texto; }
+function agendarSync() {
+  statusSync("salvando...");
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(sincronizar, 600);
+}
+async function sincronizar() {
+  if (sincronizando) { syncPendente = true; return; }
+  sincronizando = true;
+  try {
+    await supabase.sincronizarEstado(S);
+    statusSync("salvo na nuvem · " + new Date().toLocaleTimeString("pt-BR",
+      { hour: "2-digit", minute: "2-digit" }));
+  } catch (e) {
+    statusSync("erro ao salvar: " + e.message);
+  } finally {
+    sincronizando = false;
+    if (syncPendente) { syncPendente = false; agendarSync(); }
+  }
+}
+function mudou() { render(); agendarSync(); }
+
+// ---------- Login ----------
+function avisoLogin(texto, tipo) {
+  const el = $("login-aviso");
+  el.textContent = texto;
+  el.className = "aviso " + (tipo || "");
+}
+function configPendente() {
+  if (supabase.configurado) return false;
+  avisoLogin("Configuração pendente: falta colar a URL do projeto e a chave pública anon do Supabase no config.js.", "erro");
+  return true;
+}
+async function aposLogin(user) {
+  usuarioAtual = user;
+  const membro = await supabase.minhaMembresia(user.id);
+  $("tela-login").classList.add("oculto");
+  if (!membro || !membro.ativo) {
+    $("tela-app").classList.add("oculto");
+    $("tela-aguardando").classList.remove("oculto");
+    return;
+  }
+  $("tela-aguardando").classList.add("oculto");
+  $("tela-app").classList.remove("oculto");
+  $("usuario-email").textContent = (membro.nome ? membro.nome + " · " : "") + (user.email || "");
+  statusSync("carregando...");
+  S = await supabase.carregarEstado();
+  statusSync("salvo na nuvem");
+  render();
+}
+$("btn-entrar").onclick = async () => {
+  if (configPendente()) return;
+  const email = $("login-email").value.trim(), senha = $("login-senha").value;
+  if (!email || !senha) return avisoLogin("Preencha e-mail e senha.", "erro");
+  $("btn-entrar").disabled = true;
+  try {
+    const sessao = await supabase.entrar(email, senha);
+    await aposLogin(sessao.user || await supabase.usuarioAtual());
+  } catch (e) { avisoLogin("Não entrou: " + e.message, "erro"); }
+  finally { $("btn-entrar").disabled = false; }
+};
+$("login-senha").addEventListener("keydown", e => {
+  if (e.key === "Enter") $("btn-entrar").click();
+});
+$("link-criar-conta").onclick = async () => {
+  if (configPendente()) return;
+  const email = $("login-email").value.trim(), senha = $("login-senha").value;
+  if (!email || senha.length < 6) {
+    return avisoLogin("Para criar conta, preencha o e-mail e uma senha com pelo menos 6 caracteres.", "erro");
+  }
+  try {
+    const r = await supabase.cadastrar(email, senha, window.location.href.split("#")[0]);
+    if (r.sessao) await aposLogin(r.sessao.user || r.usuario);
+    else avisoLogin("Conta criada. Confirme pelo e-mail que o Supabase enviou e depois entre.", "ok");
+  } catch (e) { avisoLogin("Não criou: " + e.message, "erro"); }
+};
+$("link-recuperar").onclick = async () => {
+  if (configPendente()) return;
+  const email = $("login-email").value.trim();
+  if (!email) return avisoLogin("Preencha o e-mail para recuperar a senha.", "erro");
+  try {
+    await supabase.recuperarSenha(email, window.location.href.split("#")[0]);
+    avisoLogin("Se o e-mail tiver conta, o link de recuperação foi enviado.", "ok");
+  } catch (e) { avisoLogin("Erro: " + e.message, "erro"); }
+};
+async function sair() {
+  try { await supabase.sair(); } catch (_) { supabase.guardarSessao(null); }
+  usuarioAtual = null;
+  S = Core.estadoInicial();
+  $("tela-app").classList.add("oculto");
+  $("tela-aguardando").classList.add("oculto");
+  $("tela-login").classList.remove("oculto");
+}
+$("btn-sair").onclick = sair;
+$("btn-sair-aguardando").onclick = sair;
+
+// ---------- Navegação ----------
+document.querySelectorAll("#nav button").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("ativo", b === btn));
+    for (const tela of ["funil", "caixa", "tarefas", "cursos", "modelos"]) {
+      $("tela-" + tela).classList.toggle("oculto", tela !== btn.dataset.tela);
+    }
+  };
+});
+
+// ---------- Render ----------
+function render() {
+  renderFunil(); renderCaixa(); renderTarefas(); renderCursos(); renderModelos();
+}
+function tagOrigem(origem) {
+  return `<span class="tag ${origem === "Instagram" ? "instagram" : ""}">${esc(origem || "Manual")}</span>`;
+}
+function renderFunil() {
+  const st = Core.estatisticas(S);
+  $("stats").innerHTML =
+    `<div class="stat"><b>${st.total}</b><span>leads</span></div>` +
+    `<div class="stat"><b>${st.porEtapa["Novo lead"]}</b><span>novos</span></div>` +
+    `<div class="stat"><b>${st.matriculas}</b><span>matrículas/alunos</span></div>` +
+    `<div class="stat"><b>${st.conversao}%</b><span>conversão</span></div>` +
+    `<div class="stat"><b>${st.tarefasPendentes}</b><span>tarefas pendentes</span></div>`;
+  const busca = $("busca").value.trim().toLowerCase();
+  const combina = l => !busca ||
+    [l.nome, l.contato, l.curso, l.responsavel].join(" ").toLowerCase().includes(busca);
+  $("kanban").innerHTML = Core.ETAPAS.map(etapa => {
+    const leads = S.leads.filter(l => Core.etapaValida(l.etapa) === etapa && combina(l));
+    const cards = leads.map(l => {
+      const ultima = Core.ultimaMensagem(S, l.id);
+      const pendentes = Core.tarefasDoLead(S, l.id).filter(t => !t.feita).length;
+      return `<div class="card" draggable="true" data-lead="${esc(l.id)}">
+        <b>${esc(l.nome)}</b>
+        ${tagOrigem(l.origem)} <small>${esc(l.curso || "")}</small><br>
+        <small>${esc(l.contato || "")}${l.responsavel ? " · " + esc(l.responsavel) : ""}</small>
+        ${ultima ? `<br><small>${esc(ultima.texto.slice(0, 70))}</small>` : ""}
+        ${pendentes ? `<br><small>${pendentes} tarefa(s) pendente(s)</small>` : ""}
+      </div>`;
+    }).join("");
+    return `<div class="col" data-etapa="${esc(etapa)}">
+      <h3>${esc(etapa)} (${leads.length})</h3>${cards ||
+      '<small style="color:var(--muted)">Nenhum lead aqui.</small>'}</div>`;
+  }).join("");
+  document.querySelectorAll(".card").forEach(card => {
+    card.onclick = () => abrirLead(card.dataset.lead);
+    card.ondragstart = e => e.dataTransfer.setData("text/plain", card.dataset.lead);
+  });
+  document.querySelectorAll(".col").forEach(col => {
+    col.ondragover = e => { e.preventDefault(); col.classList.add("arrastando-sobre"); };
+    col.ondragleave = () => col.classList.remove("arrastando-sobre");
+    col.ondrop = e => {
+      e.preventDefault();
+      col.classList.remove("arrastando-sobre");
+      const leadId = e.dataTransfer.getData("text/plain");
+      if (leadId && Core.moverLead(S, leadId, col.dataset.etapa)) mudou();
+    };
+  });
+}
+$("busca").addEventListener("input", renderFunil);
+
+function renderCaixa() {
+  const canal = $("filtro-canal").value;
+  const leads = Core.caixaDeEntrada(S)
+    .filter(l => !canal || l.origem === canal);
+  $("caixa-lista").innerHTML = leads.length
+    ? `<div class="lista">` + leads.map(l => {
+        const ultima = Core.ultimaMensagem(S, l.id);
+        return `<div class="item" data-lead="${esc(l.id)}">
+          <div class="cresce"><b>${esc(l.nome)}</b>
+          <small>${ultima ? esc(ultima.texto) : "Sem mensagens registradas ainda."}</small></div>
+          ${tagOrigem(l.origem)}
+          <small>${esc(Core.etapaValida(l.etapa))}${ultima ? " · " + fmtData(ultima.em) : ""}</small>
+        </div>`;
+      }).join("") + `</div>`
+    : `<div class="vazio">Nenhum lead ainda. Cadastre o primeiro no funil.</div>`;
+  document.querySelectorAll("#caixa-lista .item").forEach(el =>
+    el.onclick = () => abrirLead(el.dataset.lead));
+}
+$("filtro-canal").addEventListener("change", renderCaixa);
+
+function renderTarefas() {
+  const tarefas = [...S.tarefas].sort((a, b) =>
+    (a.feita === b.feita ? 0 : a.feita ? 1 : -1) ||
+    String(a.vencimento || "9999").localeCompare(String(b.vencimento || "9999")));
+  $("tarefas-lista").innerHTML = tarefas.length
+    ? `<div class="lista">` + tarefas.map(t => {
+        const lead = S.leads.find(l => l.id === t.leadId);
+        const atrasada = !t.feita && t.vencimento && t.vencimento < hojeIso();
+        return `<div class="item">
+          <input type="checkbox" data-tarefa="${esc(t.id)}" ${t.feita ? "checked" : ""}
+            style="width:auto;margin:0">
+          <div class="cresce"><b style="${t.feita ? "text-decoration:line-through" : ""}">${esc(t.titulo)}</b>
+          <small>${lead ? esc(lead.nome) + " · " : ""}${t.vencimento ?
+            `<span class="${atrasada ? "atrasada" : ""}">vence ${fmtDia(t.vencimento)}</span>` : "sem vencimento"}` +
+            `${t.responsavel ? " · " + esc(t.responsavel) : ""}</small></div>
+          <button class="perigo" data-excluir-tarefa="${esc(t.id)}">Excluir</button>
+        </div>`;
+      }).join("") + `</div>`
+    : `<div class="vazio">Nenhuma tarefa. Crie a primeira.</div>`;
+  document.querySelectorAll("[data-tarefa]").forEach(chk => chk.onchange = () => {
+    const t = S.tarefas.find(x => x.id === chk.dataset.tarefa);
+    if (t) { t.feita = chk.checked; mudou(); }
+  });
+  document.querySelectorAll("[data-excluir-tarefa]").forEach(btn => btn.onclick = () => {
+    S.tarefas = S.tarefas.filter(x => x.id !== btn.dataset.excluirTarefa);
+    mudou();
+  });
+}
+
+function renderCursos() {
+  $("cursos-lista").innerHTML = S.cursos.length
+    ? `<div class="lista">` + S.cursos.map(c => `<div class="item" data-curso="${esc(c.id)}">
+        <div class="cresce"><b>${esc(c.nome)}</b>
+        <small>${[c.modalidade, fmtPreco(c.preco),
+          c.dataInicio ? "início " + fmtDia(c.dataInicio) : "",
+          c.ativo === false ? "inativo" : ""].filter(Boolean).join(" · ")}</small></div>
+      </div>`).join("") + `</div>`
+    : `<div class="vazio">Nenhum curso cadastrado ainda.</div>`;
+  document.querySelectorAll("[data-curso]").forEach(el =>
+    el.onclick = () => abrirCurso(el.dataset.curso));
+}
+
+function renderModelos() {
+  $("modelos-lista").innerHTML = S.modelos.length
+    ? `<div class="lista">` + S.modelos.map(m => `<div class="item" data-modelo="${esc(m.id)}">
+        <div class="cresce"><b>${esc(m.titulo)}</b><small>${esc(m.texto)}</small></div>
+        ${tagOrigem(m.canal)}
+        <button class="secundario" data-copiar="${esc(m.id)}">Copiar</button>
+      </div>`).join("") + `</div>`
+    : `<div class="vazio">Nenhum modelo de mensagem ainda.</div>`;
+  document.querySelectorAll("[data-modelo]").forEach(el =>
+    el.onclick = e => { if (!e.target.dataset.copiar) abrirModelo(el.dataset.modelo); });
+  document.querySelectorAll("[data-copiar]").forEach(btn => btn.onclick = async () => {
+    const m = S.modelos.find(x => x.id === btn.dataset.copiar);
+    if (m) { await navigator.clipboard.writeText(m.texto); btn.textContent = "Copiado"; }
+  });
+}
+
+// ---------- Diálogos ----------
+const dlg = $("dlg");
+function abrirDlg(html) { dlg.innerHTML = html; dlg.showModal(); }
+function opcoes(lista, atual) {
+  return lista.map(o => `<option ${o === atual ? "selected" : ""}>${esc(o)}</option>`).join("");
+}
+function opcoesCursos(atual) {
+  const nomes = S.cursos.filter(c => c.ativo !== false).map(c => c.nome);
+  if (atual && !nomes.includes(atual)) nomes.unshift(atual);
+  return `<option value="">(curso de interesse)</option>` +
+    nomes.map(n => `<option ${n === atual ? "selected" : ""}>${esc(n)}</option>`).join("");
+}
+
+$("btn-novo-lead").onclick = () => {
+  abrirDlg(`<h3>Novo lead</h3>
+    <label>Nome</label><input id="f-nome" placeholder="Nome da pessoa">
+    <div class="grade2">
+      <div><label>Contato</label><input id="f-contato" placeholder="WhatsApp ou @instagram"></div>
+      <div><label>Origem</label><select id="f-origem">${opcoes(Core.ORIGENS, "WhatsApp")}</select></div>
+      <div><label>Curso de interesse</label><select id="f-curso">${opcoesCursos("")}</select></div>
+      <div><label>Responsável</label><input id="f-responsavel" placeholder="Quem atende"></div>
+    </div>
+    <label>Observações</label><textarea id="f-obs" rows="2"></textarea>
+    <label class="check"><input type="checkbox" id="f-consentimento">
+      Consentiu em receber contato (LGPD)</label>
+    <div class="acoes">
+      <button id="f-salvar">Cadastrar lead</button>
+      <button class="secundario" onclick="document.getElementById('dlg').close()">Cancelar</button>
+    </div>`);
+  $("f-salvar").onclick = () => {
+    const nome = $("f-nome").value.trim();
+    if (!nome) return alert("Informe o nome do lead.");
+    S.leads.unshift({
+      id: Core.novoId("le"), nome, contato: $("f-contato").value.trim(),
+      origem: $("f-origem").value, curso: $("f-curso").value, etapa: "Novo lead",
+      responsavel: $("f-responsavel").value.trim(), observacoes: $("f-obs").value.trim(),
+      consentimento: $("f-consentimento").checked, optOut: false,
+      criadoEm: new Date().toISOString()
+    });
+    dlg.close(); mudou();
+  };
+};
+
+function abrirLead(id) {
+  const l = S.leads.find(x => x.id === id);
+  if (!l) return;
+  const msgs = Core.mensagensDoLead(S, id);
+  const tarefas = Core.tarefasDoLead(S, id);
+  abrirDlg(`<h3>${esc(l.nome)}</h3>
+    <div class="grade2">
+      <div><label>Nome</label><input id="f-nome" value="${esc(l.nome)}"></div>
+      <div><label>Contato</label><input id="f-contato" value="${esc(l.contato)}"></div>
+      <div><label>Origem</label><select id="f-origem">${opcoes(Core.ORIGENS, l.origem)}</select></div>
+      <div><label>Etapa</label><select id="f-etapa">${opcoes(Core.ETAPAS, Core.etapaValida(l.etapa))}</select></div>
+      <div><label>Curso de interesse</label><select id="f-curso">${opcoesCursos(l.curso)}</select></div>
+      <div><label>Responsável</label><input id="f-responsavel" value="${esc(l.responsavel)}"></div>
+    </div>
+    <label>Observações</label><textarea id="f-obs" rows="2">${esc(l.observacoes)}</textarea>
+    <label class="check"><input type="checkbox" id="f-consentimento" ${l.consentimento ? "checked" : ""}>
+      Consentiu em receber contato (LGPD)</label>
+    <label class="check"><input type="checkbox" id="f-optout" ${l.optOut ? "checked" : ""}>
+      Pediu para não receber mais mensagens (opt-out)</label>
+
+    <h4>Conversa registrada</h4>
+    <div>${msgs.length ? msgs.map(m =>
+      `<div class="msg ${m.direcao}"><small>${m.direcao === "entrada" ? esc(l.nome) : esc(m.autor || "Equipe")}
+       · ${esc(m.canal)} · ${fmtData(m.em)}</small><br>${esc(m.texto)}</div>`).join("")
+      : '<p style="color:var(--muted)">Sem mensagens registradas ainda.</p>'}</div>
+    <div class="grade2">
+      <div><label>Registrar mensagem</label>
+        <select id="f-direcao"><option value="saida">Eu enviei</option>
+        <option value="entrada">Lead enviou</option></select></div>
+      <div><label>Modelo pronto</label>
+        <select id="f-modelo"><option value="">(nenhum)</option>
+        ${S.modelos.map(m => `<option value="${esc(m.id)}">${esc(m.titulo)}</option>`).join("")}
+        </select></div>
+    </div>
+    <textarea id="f-mensagem" rows="2"
+      placeholder="Texto da mensagem (registro manual; o envio é pelo WhatsApp/Instagram)"></textarea>
+
+    <h4>Tarefas deste lead</h4>
+    <div>${tarefas.length ? tarefas.map(t =>
+      `<div class="msg">${t.feita ? "✓" : "○"} ${esc(t.titulo)}
+       ${t.vencimento ? `<small>vence ${fmtDia(t.vencimento)}</small>` : ""}</div>`).join("")
+      : '<p style="color:var(--muted)">Nenhuma tarefa.</p>'}</div>
+    <div class="grade2">
+      <div><label>Nova tarefa</label><input id="f-tarefa" placeholder="Ex.: retornar contato"></div>
+      <div><label>Vencimento</label><input id="f-tarefa-data" type="date"></div>
+    </div>
+
+    <div class="acoes">
+      <button id="f-salvar">Salvar</button>
+      <button class="secundario" onclick="document.getElementById('dlg').close()">Fechar</button>
+      <button class="perigo" id="f-excluir">Excluir lead</button>
+    </div>`);
+  $("f-modelo").onchange = () => {
+    const m = S.modelos.find(x => x.id === $("f-modelo").value);
+    if (m) $("f-mensagem").value = m.texto.replaceAll("{nome}", l.nome.split(" ")[0]);
+  };
+  $("f-salvar").onclick = () => {
+    l.nome = $("f-nome").value.trim() || l.nome;
+    l.contato = $("f-contato").value.trim();
+    l.origem = $("f-origem").value;
+    l.etapa = $("f-etapa").value;
+    l.curso = $("f-curso").value;
+    l.responsavel = $("f-responsavel").value.trim();
+    l.observacoes = $("f-obs").value.trim();
+    l.consentimento = $("f-consentimento").checked;
+    l.optOut = $("f-optout").checked;
+    const textoMsg = $("f-mensagem").value.trim();
+    if (textoMsg) {
+      S.conversas.push({
+        id: Core.novoId("co"), leadId: l.id, canal: l.origem,
+        direcao: $("f-direcao").value,
+        autor: $("f-direcao").value === "saida" ? (usuarioAtual?.email || "Equipe") : l.nome,
+        texto: textoMsg, em: new Date().toISOString()
+      });
+    }
+    const tituloTarefa = $("f-tarefa").value.trim();
+    if (tituloTarefa) {
+      S.tarefas.unshift({
+        id: Core.novoId("ta"), leadId: l.id, titulo: tituloTarefa, descricao: "",
+        vencimento: $("f-tarefa-data").value || "", feita: false, responsavel: l.responsavel
+      });
+    }
+    dlg.close(); mudou();
+  };
+  $("f-excluir").onclick = () => {
+    if (!confirm("Excluir este lead, a conversa e as tarefas dele?")) return;
+    Core.excluirLead(S, id);
+    dlg.close(); mudou();
+  };
+}
+
+$("btn-nova-tarefa").onclick = () => {
+  abrirDlg(`<h3>Nova tarefa</h3>
+    <label>Título</label><input id="f-titulo" placeholder="O que precisa ser feito">
+    <div class="grade2">
+      <div><label>Lead (opcional)</label><select id="f-lead"><option value="">(nenhum)</option>
+        ${S.leads.map(l => `<option value="${esc(l.id)}">${esc(l.nome)}</option>`).join("")}</select></div>
+      <div><label>Vencimento</label><input id="f-data" type="date"></div>
+      <div><label>Responsável</label><input id="f-responsavel"></div>
+    </div>
+    <label>Descrição</label><textarea id="f-descricao" rows="2"></textarea>
+    <div class="acoes"><button id="f-salvar">Criar tarefa</button>
+      <button class="secundario" onclick="document.getElementById('dlg').close()">Cancelar</button></div>`);
+  $("f-salvar").onclick = () => {
+    const titulo = $("f-titulo").value.trim();
+    if (!titulo) return alert("Informe o título da tarefa.");
+    S.tarefas.unshift({
+      id: Core.novoId("ta"), leadId: $("f-lead").value, titulo,
+      descricao: $("f-descricao").value.trim(), vencimento: $("f-data").value || "",
+      feita: false, responsavel: $("f-responsavel").value.trim()
+    });
+    dlg.close(); mudou();
+  };
+};
+
+$("btn-novo-curso").onclick = () => abrirCurso(null);
+function abrirCurso(id) {
+  const c = id ? S.cursos.find(x => x.id === id) : null;
+  abrirDlg(`<h3>${c ? "Editar curso" : "Novo curso"}</h3>
+    <label>Nome</label><input id="f-nome" value="${esc(c?.nome || "")}">
+    <div class="grade2">
+      <div><label>Modalidade</label><input id="f-modalidade" value="${esc(c?.modalidade || "")}"
+        placeholder="Presencial, online..."></div>
+      <div><label>Preço (R$)</label><input id="f-preco" inputmode="decimal"
+        value="${esc(c?.preco || "")}" placeholder="0,00"></div>
+      <div><label>Data de início</label><input id="f-inicio" type="date"
+        value="${esc(c?.dataInicio || "")}"></div>
+    </div>
+    <label>Descrição</label><textarea id="f-descricao" rows="2">${esc(c?.descricao || "")}</textarea>
+    <label class="check"><input type="checkbox" id="f-ativo" ${!c || c.ativo !== false ? "checked" : ""}>
+      Curso ativo</label>
+    <div class="acoes"><button id="f-salvar">Salvar curso</button>
+      <button class="secundario" onclick="document.getElementById('dlg').close()">Cancelar</button>
+      ${c ? '<button class="perigo" id="f-excluir">Excluir</button>' : ""}</div>`);
+  $("f-salvar").onclick = () => {
+    const nome = $("f-nome").value.trim();
+    if (!nome) return alert("Informe o nome do curso.");
+    const dados = {
+      nome, modalidade: $("f-modalidade").value.trim(),
+      preco: $("f-preco").value.trim(), dataInicio: $("f-inicio").value || "",
+      descricao: $("f-descricao").value.trim(), ativo: $("f-ativo").checked
+    };
+    if (c) Object.assign(c, dados);
+    else S.cursos.push({ id: Core.novoId("cu"), ...dados });
+    dlg.close(); mudou();
+  };
+  if (c) $("f-excluir").onclick = () => {
+    if (!confirm("Excluir este curso?")) return;
+    S.cursos = S.cursos.filter(x => x.id !== c.id);
+    dlg.close(); mudou();
+  };
+}
+
+$("btn-novo-modelo").onclick = () => abrirModelo(null);
+function abrirModelo(id) {
+  const m = id ? S.modelos.find(x => x.id === id) : null;
+  abrirDlg(`<h3>${m ? "Editar modelo" : "Novo modelo de mensagem"}</h3>
+    <div class="grade2">
+      <div><label>Título</label><input id="f-titulo" value="${esc(m?.titulo || "")}"
+        placeholder="Ex.: primeiro contato"></div>
+      <div><label>Canal</label><select id="f-canal">${opcoes(Core.ORIGENS, m?.canal || "WhatsApp")}</select></div>
+    </div>
+    <label>Texto (use {nome} para o primeiro nome do lead)</label>
+    <textarea id="f-texto" rows="4">${esc(m?.texto || "")}</textarea>
+    <div class="acoes"><button id="f-salvar">Salvar modelo</button>
+      <button class="secundario" onclick="document.getElementById('dlg').close()">Cancelar</button>
+      ${m ? '<button class="perigo" id="f-excluir">Excluir</button>' : ""}</div>`);
+  $("f-salvar").onclick = () => {
+    const titulo = $("f-titulo").value.trim();
+    if (!titulo) return alert("Informe o título do modelo.");
+    const dados = { titulo, canal: $("f-canal").value, texto: $("f-texto").value };
+    if (m) Object.assign(m, dados);
+    else S.modelos.push({ id: Core.novoId("mo"), ...dados });
+    dlg.close(); mudou();
+  };
+  if (m) $("f-excluir").onclick = () => {
+    if (!confirm("Excluir este modelo?")) return;
+    S.modelos = S.modelos.filter(x => x.id !== m.id);
+    dlg.close(); mudou();
+  };
+}
+
+// ---------- CSV ----------
+$("btn-exportar-csv").onclick = () => {
+  const blob = new Blob(["\ufeff" + Core.leadsParaCsv(S)], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "leads-complevet.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+$("btn-importar-csv").onclick = () => $("arquivo-csv").click();
+$("arquivo-csv").addEventListener("change", async e => {
+  const arquivo = e.target.files[0];
+  e.target.value = "";
+  if (!arquivo) return;
+  const add = Core.importarLeadsCsv(S, await arquivo.text());
+  alert(add ? add + " lead(s) importado(s)." : "Nenhum lead novo no arquivo (duplicados são ignorados).");
+  if (add) mudou();
+});
+
+// ---------- Início ----------
+(async () => {
+  if (!supabase.configurado) {
+    avisoLogin("Configuração pendente: falta colar a URL do projeto e a chave pública anon do Supabase no config.js.", "erro");
+    return;
+  }
+  try {
+    const user = await supabase.usuarioAtual();
+    if (user) await aposLogin(user);
+  } catch (_) { supabase.guardarSessao(null); }
+})();
