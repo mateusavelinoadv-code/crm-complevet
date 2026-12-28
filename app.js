@@ -270,19 +270,106 @@ function renderModelos() {
   });
 }
 
+const conexaoWa = {
+  numero: localStorage.getItem("crm-complevet-whatsapp-numero") || "",
+  codigo: "",
+  status: "Digite o número e toque em Gerar código. O código aparece aqui quando o servidor responder.",
+  gerando: false
+};
+
 function renderConexoes() {
   const c = window.CANAIS_CONFIG || {};
   const wa = c.whatsapp || {}, ig = c.instagram || {};
-  const cartao = (titulo, conta, canal) => `<div class="canal">
-      <h3>${esc(titulo)}</h3>
-      <div class="conta">${esc(conta || "")}</div>
-      <span class="estado ${canal.estado === "conectado" ? "conectado" : ""}">${esc(canal.estado || "não conectado")}</span>
-      <p>${esc(canal.detalhe || "")}</p>
-    </div>`;
-  $("conexoes-lista").innerHTML = `<div class="canais">` +
-    cartao("WhatsApp", wa.numero, wa) +
-    cartao("Instagram", ig.conta, ig) +
-    `</div>`;
+  // Não redesenha por cima enquanto a pessoa digita o número.
+  if (document.activeElement?.id === "wa-numero") return;
+  $("conexoes-lista").innerHTML = `<div class="canais">
+    <div class="canal">
+      <h3>WhatsApp</h3>
+      <div class="conta">Conectar pelo código de pareamento</div>
+      <span class="estado ${wa.estado === "conectado" ? "conectado" : ""}">${esc(wa.estado || "não conectado")}</span>
+      <p>${esc(wa.detalhe || "")}</p>
+      <label for="wa-numero">Número do WhatsApp (com DDD)</label>
+      <input id="wa-numero" inputmode="tel" autocomplete="tel"
+        placeholder="Ex.: 62 99999-9999" value="${esc(conexaoWa.numero)}">
+      <button id="btn-gerar-codigo-wa" class="gerar" ${conexaoWa.gerando ? "disabled" : ""}>
+        ${conexaoWa.gerando ? "Gerando..." : "Gerar código"}</button>
+      <div class="codigo-pareamento" aria-live="polite">
+        <small>Código de pareamento</small>${esc(conexaoWa.codigo || "--------")}
+      </div>
+      <div class="conexao-status" aria-live="polite">${esc(conexaoWa.status)}</div>
+      <ol class="passos">
+        <li>No celular desse número, abra o WhatsApp.</li>
+        <li>Toque em <b>Configurações</b> → <b>Aparelhos conectados</b>.</li>
+        <li>Toque em <b>Conectar aparelho</b> → <b>Conectar com número de telefone</b>.</li>
+        <li>Digite o código mostrado acima. Ele expira em poucos minutos.</li>
+      </ol>
+    </div>
+    <div class="canal">
+      <h3>Instagram</h3>
+      <div class="conta">${esc(ig.conta || "@comple_vet")}</div>
+      <span class="estado ${ig.estado === "conectado" ? "conectado" : ""}">${esc(ig.estado || "aguardando autorização")}</span>
+      <p>${esc(ig.detalhe || "")}</p>
+      <label for="ig-conta">Conta do Instagram</label>
+      <input id="ig-conta" value="${esc(ig.conta || "@comple_vet")}" readonly>
+      <button class="gerar" disabled>Aguardando autorização no Meta</button>
+      <ol class="passos">
+        <li>A conta precisa ser profissional.</li>
+        <li>Precisa estar vinculada a uma Página do Facebook.</li>
+        <li>A permissão de mensagens precisa ser autorizada no Meta.</li>
+      </ol>
+    </div>
+  </div>`;
+
+  $("wa-numero").addEventListener("input", e => {
+    conexaoWa.numero = e.target.value;
+    localStorage.setItem("crm-complevet-whatsapp-numero", conexaoWa.numero);
+  });
+  $("btn-gerar-codigo-wa").onclick = gerarCodigoWhatsApp;
+}
+
+async function gerarCodigoWhatsApp() {
+  const bruto = ($("wa-numero")?.value || conexaoWa.numero || "").replace(/\D/g, "");
+  const numero = bruto.startsWith("55") ? bruto : "55" + bruto;
+  if (numero.length < 12 || numero.length > 13) {
+    conexaoWa.status = "Confira o número: use DDD + número, por exemplo 62 99999-9999.";
+    renderConexoes();
+    return;
+  }
+  conexaoWa.numero = $("wa-numero").value;
+  localStorage.setItem("crm-complevet-whatsapp-numero", conexaoWa.numero);
+  conexaoWa.codigo = "";
+  conexaoWa.gerando = true;
+  conexaoWa.status = "Pedindo o código ao servidor...";
+  renderConexoes();
+
+  const endpoint = (window.CANAIS_CONFIG?.whatsapp || {}).endpoint;
+  try {
+    if (!endpoint) {
+      // A página do GitHub Pages é estática: ela registra o pedido neste
+      // aparelho, mas quem gera o código é o servidor da automação.
+      localStorage.setItem("crm-complevet-whatsapp-pedido", JSON.stringify({
+        numero, pedidoEm: new Date().toISOString()
+      }));
+      conexaoWa.status = "Pedido registrado. Aguardando o servidor gerar o código; quando ele responder, o código aparece nesta área. Se o WhatsApp estiver limitando tentativas, é preciso aguardar a liberação.";
+      return;
+    }
+    const resp = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ numero })
+    });
+    const dados = await resp.json().catch(() => ({}));
+    if (!resp.ok || !dados.codigo) {
+      throw new Error(dados.erro || "o servidor não devolveu um código");
+    }
+    conexaoWa.codigo = String(dados.codigo).toUpperCase();
+    conexaoWa.status = "Código gerado. Digite agora no WhatsApp, em Aparelhos conectados.";
+  } catch (e) {
+    conexaoWa.status = "Não foi possível gerar agora: " + e.message + ". Aguarde e tente de novo.";
+  } finally {
+    conexaoWa.gerando = false;
+    renderConexoes();
+  }
 }
 
 // ---------- Diálogos ----------

@@ -7,6 +7,6 @@ window.SUPABASE_CONFIG = {
 
 // Estado dos canais (atualizado quando um canal conecta/desconecta).
 window.CANAIS_CONFIG = {
-  whatsapp: { numero: "+55 62 98161-8773", estado: "aguardando pareamento", detalhe: "Teste autorizado em 28/12/2026 no número corporativo. Digite o código de pareamento no WhatsApp do celular para conectar." },
+  whatsapp: { estado: "aguardando pareamento", detalhe: "Digite o número, gere o código e confirme no WhatsApp do celular em Aparelhos conectados.", endpoint: "" },
   instagram: { conta: "@comple_vet", estado: "aguardando autorização", detalhe: "Falta autorizar o acesso no Meta (conta profissional vinculada a uma Página do Facebook e permissão de mensagens). Sem isso, o Instagram não conecta." }
 };
