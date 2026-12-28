@@ -5,8 +5,12 @@ senha e dados na nuvem (Supabase). Funil de atendimento, caixa de entrada,
 ficha do lead com conversa registrada, tarefas, cursos, modelos de mensagem
 e importar/exportar CSV. Começa vazio, sem nenhum lead.
 
-O WhatsApp e o Instagram **não** estão conectados nesta versão: a conversa é
-registrada manualmente na ficha do lead. Nenhum agente envia mensagem.
+O WhatsApp conecta pela aba **Conexões**: digite qualquer número, toque em
+**Gerar código** e confirme no celular. Quem gera o código e mantém a sessão
+é o servidor em `servidor/` (precisa ficar hospedado e ligado; ver
+`servidor/README.md` para as opções gratuita e paga). Sem o servidor no ar e
+a URL dele em `config.js`, a tela avisa que ele ainda não está ligado. O
+Instagram aguarda autorização no Meta.
 
 ## Como funciona o acesso
 
@@ -63,3 +67,4 @@ registrada manualmente na ficha do lead. Nenhum agente envia mensagem.
 - `supabase.sql` — tabelas, equipe, RLS e políticas
 - `tests.mjs` — testes da lógica e do login com mocks (`node tests.mjs`)
 - `logo-complevet.jpg` — logo do escudo com cavalo e cachorro
+- `servidor/` — servidor do WhatsApp (código de pareamento, sessão e atendimento)

@@ -273,9 +273,59 @@ function renderModelos() {
 const conexaoWa = {
   numero: localStorage.getItem("crm-complevet-whatsapp-numero") || "",
   codigo: "",
-  status: "Digite o número e toque em Gerar código. O código aparece aqui quando o servidor responder.",
-  gerando: false
+  estadoServidor: "",
+  numeroConectado: "",
+  status: "Digite o número e toque em Gerar código. O código aparece aqui.",
+  gerando: false,
+  timerStatus: null
 };
+
+function endpointWhatsApp() {
+  return String((window.CANAIS_CONFIG?.whatsapp || {}).endpoint || "").replace(/\/$/, "");
+}
+async function chamarServidorWhatsApp(caminho, opcoes = {}) {
+  const endpoint = endpointWhatsApp();
+  if (!endpoint) throw new Error("servidor do WhatsApp ainda não ligado neste CRM");
+  await supabase.renovarSePreciso();
+  const token = supabase.session?.access_token;
+  if (!token) throw new Error("faça login de novo no CRM");
+  const resp = await fetch(endpoint + caminho, {
+    ...opcoes,
+    headers: { "Content-Type": "application/json",
+      Authorization: "Bearer " + token, ...(opcoes.headers || {}) }
+  });
+  const dados = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(dados.erro || ("o servidor respondeu " + resp.status));
+  return dados;
+}
+function aplicarStatusWhatsApp(dados) {
+  if (!dados) return;
+  conexaoWa.estadoServidor = dados.estado || conexaoWa.estadoServidor;
+  if (dados.numero) conexaoWa.numeroConectado = dados.numero;
+  if (dados.codigo) conexaoWa.codigo = String(dados.codigo).toUpperCase();
+  if (dados.estado === "conectado") {
+    conexaoWa.codigo = "";
+    conexaoWa.status = "WhatsApp conectado" +
+      (conexaoWa.numeroConectado ? " no número " + conexaoWa.numeroConectado : "") + ".";
+  }
+}
+async function atualizarStatusWhatsApp() {
+  if (!endpointWhatsApp()) return;
+  try {
+    aplicarStatusWhatsApp(await chamarServidorWhatsApp("/whatsapp/status"));
+    renderConexoes();
+  } catch (_) { /* status é só acompanhamento; o erro aparece ao gerar */ }
+}
+function acompanharStatusWhatsApp() {
+  clearInterval(conexaoWa.timerStatus);
+  atualizarStatusWhatsApp();
+  conexaoWa.timerStatus = setInterval(() => {
+    if ($("tela-conexoes").classList.contains("oculto")) {
+      clearInterval(conexaoWa.timerStatus); return;
+    }
+    atualizarStatusWhatsApp();
+  }, 5000);
+}
 
 function renderConexoes() {
   const c = window.CANAIS_CONFIG || {};
@@ -286,13 +336,15 @@ function renderConexoes() {
     <div class="canal">
       <h3>WhatsApp</h3>
       <div class="conta">Conectar pelo código de pareamento</div>
-      <span class="estado ${wa.estado === "conectado" ? "conectado" : ""}">${esc(wa.estado || "não conectado")}</span>
+      <span class="estado ${conexaoWa.estadoServidor === "conectado" ? "conectado" : ""}">${esc(conexaoWa.estadoServidor === "conectado" ? "conectado" : conexaoWa.estadoServidor === "aguardando_confirmacao" ? "aguardando você digitar o código" : wa.estado || "não conectado")}</span>
       <p>${esc(wa.detalhe || "")}</p>
       <label for="wa-numero">Número do WhatsApp (com DDD)</label>
       <input id="wa-numero" inputmode="tel" autocomplete="tel"
         placeholder="Ex.: 62 99999-9999" value="${esc(conexaoWa.numero)}">
       <button id="btn-gerar-codigo-wa" class="gerar" ${conexaoWa.gerando ? "disabled" : ""}>
         ${conexaoWa.gerando ? "Gerando..." : "Gerar código"}</button>
+      ${conexaoWa.estadoServidor === "conectado" ?
+        '<button id="btn-desconectar-wa" class="gerar">Desconectar WhatsApp</button>' : ""}
       <div class="codigo-pareamento" aria-live="polite">
         <small>Código de pareamento</small>${esc(conexaoWa.codigo || "--------")}
       </div>
@@ -325,6 +377,16 @@ function renderConexoes() {
     localStorage.setItem("crm-complevet-whatsapp-numero", conexaoWa.numero);
   });
   $("btn-gerar-codigo-wa").onclick = gerarCodigoWhatsApp;
+  const btnDesconectar = $("btn-desconectar-wa");
+  if (btnDesconectar) btnDesconectar.onclick = async () => {
+    try {
+      aplicarStatusWhatsApp(await chamarServidorWhatsApp("/whatsapp/desconectar", { method: "POST" }));
+      conexaoWa.estadoServidor = "desconectado"; conexaoWa.numeroConectado = "";
+      conexaoWa.status = "WhatsApp desconectado. Gere um código para conectar outro número.";
+    } catch (e) { conexaoWa.status = "Não foi possível desconectar: " + e.message; }
+    renderConexoes();
+  };
+  if (!conexaoWa.timerStatus) acompanharStatusWhatsApp();
 }
 
 async function gerarCodigoWhatsApp() {
@@ -342,30 +404,21 @@ async function gerarCodigoWhatsApp() {
   conexaoWa.status = "Pedindo o código ao servidor...";
   renderConexoes();
 
-  const endpoint = (window.CANAIS_CONFIG?.whatsapp || {}).endpoint;
   try {
-    if (!endpoint) {
-      // A página do GitHub Pages é estática: ela registra o pedido neste
-      // aparelho, mas quem gera o código é o servidor da automação.
-      localStorage.setItem("crm-complevet-whatsapp-pedido", JSON.stringify({
-        numero, pedidoEm: new Date().toISOString()
-      }));
-      conexaoWa.status = "Pedido registrado. Aguardando o servidor gerar o código; quando ele responder, o código aparece nesta área. Se o WhatsApp estiver limitando tentativas, é preciso aguardar a liberação.";
-      return;
-    }
-    const resp = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ numero })
+    const dados = await chamarServidorWhatsApp("/whatsapp/codigo", {
+      method: "POST", body: JSON.stringify({ numero })
     });
-    const dados = await resp.json().catch(() => ({}));
-    if (!resp.ok || !dados.codigo) {
-      throw new Error(dados.erro || "o servidor não devolveu um código");
+    aplicarStatusWhatsApp(dados);
+    if (dados.estado === "conectado" || dados.jaConectado) {
+      conexaoWa.status = "Esse WhatsApp já está conectado.";
+    } else if (conexaoWa.codigo) {
+      conexaoWa.status = "Código gerado. Digite agora no WhatsApp, em Aparelhos conectados. A tela confirma sozinha quando conectar.";
+    } else {
+      conexaoWa.status = "Pedido enviado ao servidor. Acompanhe o estado nesta tela.";
     }
-    conexaoWa.codigo = String(dados.codigo).toUpperCase();
-    conexaoWa.status = "Código gerado. Digite agora no WhatsApp, em Aparelhos conectados.";
+    acompanharStatusWhatsApp();
   } catch (e) {
-    conexaoWa.status = "Não foi possível gerar agora: " + e.message + ". Aguarde e tente de novo.";
+    conexaoWa.status = "Não foi possível gerar agora: " + e.message;
   } finally {
     conexaoWa.gerando = false;
     renderConexoes();

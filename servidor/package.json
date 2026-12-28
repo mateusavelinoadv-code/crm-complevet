@@ -1,0 +1,1 @@
+{"dependencies":{"@whiskeysockets/baileys":"^7.3.1","pino":"^10.4.0"},"description":"Servidor que gera o código de pareamento do WhatsApp e mantém a sessão do CRM CompleVET","engines":{"node":">=20"},"main":"server.js","name":"crm-complevet-servidor-whatsapp","private":true,"scripts":{"start":"node server.js","test":"node tests.mjs"},"version":"1.0.0"}

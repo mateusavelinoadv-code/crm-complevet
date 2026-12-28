@@ -7,6 +7,9 @@ window.SUPABASE_CONFIG = {
 
 // Estado dos canais (atualizado quando um canal conecta/desconecta).
 window.CANAIS_CONFIG = {
-  whatsapp: { estado: "aguardando pareamento", detalhe: "Digite o número, gere o código e confirme no WhatsApp do celular em Aparelhos conectados.", endpoint: "" },
+  // endpoint: URL pública do servidor em servidor/ (quem gera o código e
+  // segura a sessão). Preencher depois de hospedar; sem ele, a tela avisa
+  // que o servidor ainda não está ligado. Nenhuma chave secreta aqui.
+  whatsapp: { estado: "não conectado", detalhe: "Digite qualquer número, toque em Gerar código e confirme no WhatsApp do celular em Aparelhos conectados.", endpoint: "" },
   instagram: { conta: "@comple_vet", estado: "aguardando autorização", detalhe: "Falta autorizar o acesso no Meta (conta profissional vinculada a uma Página do Facebook e permissão de mensagens). Sem isso, o Instagram não conecta." }
 };
