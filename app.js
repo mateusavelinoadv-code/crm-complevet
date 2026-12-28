@@ -211,11 +211,11 @@ function avisoConversas() {
   const el = $("conversas-aviso");
   if (endpointWhatsApp()) {
     el.className = "aviso-conversas ok";
-    el.textContent = "WhatsApp ligado: as conversas que chegarem no número conectado aparecem aqui sozinhas, e você responde por esta tela tocando numa conversa.";
+    el.textContent = "WhatsApp ligado: as conversas que chegarem no número conectado aparecem aqui sozinhas. A IA não responde: quem responde é você, por esta tela, tocando numa conversa.";
   } else {
     el.className = "aviso-conversas ok";
     el.textContent = "WhatsApp conectado" + (wa.numero ? " no " + wa.numero : "") +
-      ": as conversas que chegarem aparecem aqui sozinhas. Toque numa conversa e responda por esta tela.";
+      ": as conversas que chegarem aparecem aqui sozinhas. A IA não responde: quem responde é você, tocando numa conversa nesta tela.";
   }
 }
 

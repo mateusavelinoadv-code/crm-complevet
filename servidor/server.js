@@ -36,6 +36,10 @@ const ORIGENS = (process.env.ORIGENS_PERMITIDAS ||
   .split(",").map(s => s.trim()).filter(Boolean);
 // Depois de um rate-overlimit do WhatsApp, não pedir código de novo por um tempo.
 const BLOQUEIO_MS = Number(process.env.WA_BLOQUEIO_MINUTOS || 15) * 60 * 1000;
+// Atendimento automático (IA respondendo sozinha): DESLIGADO por padrão, a
+// pedido de Mateus em 28/12/2026. As conversas chegam na aba Conversas e
+// quem responde é ele, pelo CRM. Só religa com ATENDIMENTO_AUTOMATICO=1.
+const ATENDIMENTO_AUTOMATICO = /^(1|true|sim)$/i.test(process.env.ATENDIMENTO_AUTOMATICO || "");
 
 function normalizarNumero(bruto) {
   const d = String(bruto || "").replace(/\D/g, "");
@@ -64,7 +68,8 @@ function statusPublico() {
     codigo: estado.conexao === "aguardando_confirmacao" ? estado.codigo : null,
     bloqueioRestanteSegundos: Math.max(0, Math.ceil((estado.bloqueioAte - Date.now()) / 1000)),
     erro: estado.ultimoErro,
-    conectadoEm: estado.conectadoEm
+    conectadoEm: estado.conectadoEm,
+    atendimentoAutomatico: ATENDIMENTO_AUTOMATICO
   };
 }
 
@@ -279,6 +284,7 @@ async function iniciarSocket() {
         estado.conectadoEm = new Date().toISOString();
         estado.numero = (s.user?.id || "").split(":")[0].split("@")[0] || estado.numero;
         console.log("CONECTADO", estado.numero);
+        console.log("ATENDIMENTO_AUTOMATICO", ATENDIMENTO_AUTOMATICO ? "ligado" : "desligado (IA não responde; Mateus responde pelo CRM)");
       }
       if (connection === "close") {
         const code = lastDisconnect?.error?.output?.statusCode;
@@ -319,6 +325,9 @@ async function iniciarSocket() {
         // atendimento automático pausado; a pausa só silencia a resposta.
         registrarMensagem({ id: msg.key.id, numero, nome: msg.pushName || "",
           direcao: "entrada", texto, em });
+        // IA desligada: a conversa fica disponível na aba Conversas para
+        // Mateus responder pelo CRM; nenhuma resposta automática é enviada.
+        if (!ATENDIMENTO_AUTOMATICO) continue;
         if (pausas[jid] && pausas[jid] > Date.now()) continue;
         leads[jid] = leads[jid] || { numero };
         const resposta = fluxo(leads[jid], texto, msg.pushName);

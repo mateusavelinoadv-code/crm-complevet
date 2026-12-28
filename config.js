@@ -10,6 +10,6 @@ window.CANAIS_CONFIG = {
   // endpoint: URL pública do servidor em servidor/ (quem gera o código e
   // segura a sessão). Preencher depois de hospedar; sem ele, a tela avisa
   // que o servidor ainda não está ligado. Nenhuma chave secreta aqui.
-  whatsapp: { estado: "conectado", numero: "62 98161-8773", detalhe: "Conectado em 28/12/2026 às 10:14 no número 62 98161-8773. As conversas entram na aba Conversas e você responde por lá; o servidor roda localmente (Render adiado), então gerar código e desconectar por esta tela só funcionam depois da hospedagem.", endpoint: "" },
+  whatsapp: { estado: "conectado", numero: "62 98161-8773", detalhe: "Conectado em 28/12/2026 às 10:14 no número 62 98161-8773. A IA não responde: as conversas entram na aba Conversas e quem responde é você, por lá. O servidor roda localmente (Render adiado), então gerar código e desconectar por esta tela só funcionam depois da hospedagem.", endpoint: "" },
   instagram: { conta: "@comple_vet", estado: "aguardando autorização", detalhe: "Falta autorizar o acesso no Meta (conta profissional vinculada a uma Página do Facebook e permissão de mensagens). Sem isso, o Instagram não conecta." }
 };

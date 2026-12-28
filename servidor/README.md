@@ -19,11 +19,14 @@ CRM, e mostra o código e o estado (aguardando / conectado) que ele devolve.
 - Se o WhatsApp responder `rate-overlimit` (excesso de tentativas), o
   servidor para de pedir código por 15 minutos e avisa na tela. Insistir só
   aumenta o bloqueio.
-- Atendimento: só responde quem chama primeiro, conversa individual, sem
-  grupos, breve e humanizado, pergunta o curso de interesse, não promete
+- Atendimento automático (IA): **desligado por padrão** desde 28/12/2026, a
+  pedido do Mateus. As conversas recebidas são gravadas e aparecem na aba
+  **Conversas** do CRM, e quem responde é o Mateus, por lá (fila de envio).
+  Só religa com `ATENDIMENTO_AUTOMATICO=1` no ambiente do servidor. Ligado,
+  ele só responde quem chama primeiro, conversa individual, sem grupos,
+  breve e humanizado, pergunta o curso de interesse, não promete
   preço/data/certificação, sem orientação clínica; resposta manual pausa a
-  automação por 12h na conversa. Com `SUPABASE_SERVICE_ROLE_KEY` no servidor,
-  lead e conversa caem no CRM (caixa de entrada).
+  automação por 12h na conversa.
 - A sessão fica na pasta `auth/` (`WA_AUTH_DIR`). **Ela é segredo**: nunca
   subir para o GitHub. Sem disco persistente, cada reinício pede pareamento
   de novo.
